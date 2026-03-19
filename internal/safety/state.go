@@ -1,0 +1,110 @@
+package safety
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+)
+
+// State holds persistent rate limiter state across CLI invocations.
+type State struct {
+	MessagesSent []string `json:"messages_sent"`
+}
+
+// DefaultStatePath returns the default path for the state file:
+// ~/.config/gowa/state.json
+func DefaultStatePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	return filepath.Join(home, ".config", "gowa", "state.json")
+}
+
+// LoadState reads the state from the given path. If the file does not exist,
+// it returns an empty State. File locking is used for safe concurrent access.
+func LoadState(statePath string) (*State, error) {
+	lock := flock.New(statePath + ".lock")
+	if err := lock.Lock(); err != nil {
+		return nil, fmt.Errorf("acquiring lock: %w", err)
+	}
+	defer lock.Unlock()
+
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &State{MessagesSent: []string{}}, nil
+		}
+		return nil, fmt.Errorf("reading state file: %w", err)
+	}
+
+	var state State
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil, fmt.Errorf("parsing state file: %w", err)
+	}
+
+	if state.MessagesSent == nil {
+		state.MessagesSent = []string{}
+	}
+
+	return &state, nil
+}
+
+// SaveState writes the state atomically to the given path using a temp file
+// and os.Rename. The file is created with permission 0600. File locking is
+// used for safe concurrent access.
+func SaveState(statePath string, state *State) error {
+	lock := flock.New(statePath + ".lock")
+	if err := lock.Lock(); err != nil {
+		return fmt.Errorf("acquiring lock: %w", err)
+	}
+	defer lock.Unlock()
+
+	dir := filepath.Dir(statePath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("creating state directory: %w", err)
+	}
+
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling state: %w", err)
+	}
+
+	tmpFile := statePath + ".tmp"
+	if err := os.WriteFile(tmpFile, data, 0600); err != nil {
+		return fmt.Errorf("writing temp file: %w", err)
+	}
+
+	if err := os.Rename(tmpFile, statePath); err != nil {
+		os.Remove(tmpFile) // best-effort cleanup
+		return fmt.Errorf("renaming temp file: %w", err)
+	}
+
+	return nil
+}
+
+// CleanExpiredEntries removes timestamps older than 24 hours from
+// MessagesSent.
+func (s *State) CleanExpiredEntries() {
+	cutoff := time.Now().UTC().Add(-24 * time.Hour)
+	kept := make([]string, 0, len(s.MessagesSent))
+
+	for _, ts := range s.MessagesSent {
+		t, err := time.Parse(time.RFC3339, ts)
+		if err != nil {
+			// Keep unparseable entries to avoid silent data loss.
+			kept = append(kept, ts)
+			continue
+		}
+		if !t.Before(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+
+	s.MessagesSent = kept
+}

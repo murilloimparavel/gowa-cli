@@ -1,0 +1,200 @@
+package safety
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+)
+
+// RateLimits defines the conservative message sending thresholds.
+type RateLimits struct {
+	PerMinute int
+	PerHour   int
+	PerDay    int
+}
+
+// DefaultLimits are intentionally conservative to protect WhatsApp accounts
+// from being flagged or banned for spamming.
+var DefaultLimits = RateLimits{
+	PerMinute: 3,
+	PerHour:   30,
+	PerDay:    200,
+}
+
+// rateLimitResult holds details when a limit is exceeded.
+type rateLimitResult struct {
+	count       int
+	period      string
+	waitSeconds int
+}
+
+// CheckRateLimit loads persistent state, cleans expired entries, and verifies
+// that sending another message would not exceed any of the default rate limits.
+// It returns nil when sending is allowed, or a descriptive error when a limit
+// is exceeded.  The statePath parameter is exported so tests can point to a
+// custom state file.
+func CheckRateLimit(statePath string) error {
+	state, err := LoadState(statePath)
+	if err != nil {
+		return fmt.Errorf("loading state for rate limit check: %w", err)
+	}
+
+	state.CleanExpiredEntries()
+
+	now := time.Now().UTC()
+
+	result := checkLimits(state, now, DefaultLimits)
+	if result != nil {
+		return fmt.Errorf(
+			"Rate limit exceeded: %d messages sent in last %s. Wait %d seconds before sending again.",
+			result.count, result.period, result.waitSeconds,
+		)
+	}
+
+	return nil
+}
+
+// checkLimits evaluates message counts against the provided limits and returns
+// a rateLimitResult if any window is exceeded, or nil if all are within bounds.
+func checkLimits(state *State, now time.Time, limits RateLimits) *rateLimitResult {
+	type window struct {
+		duration time.Duration
+		limit    int
+		label    string
+	}
+
+	windows := []window{
+		{time.Minute, limits.PerMinute, "minute"},
+		{time.Hour, limits.PerHour, "hour"},
+		{24 * time.Hour, limits.PerDay, "day"},
+	}
+
+	for _, w := range windows {
+		cutoff := now.Add(-w.duration)
+		var count int
+		var oldest time.Time
+
+		for _, ts := range state.MessagesSent {
+			t, err := time.Parse(time.RFC3339, ts)
+			if err != nil {
+				continue
+			}
+			if !t.Before(cutoff) {
+				count++
+				if oldest.IsZero() || t.Before(oldest) {
+					oldest = t
+				}
+			}
+		}
+
+		if count >= w.limit {
+			// Calculate wait: time until the oldest entry in this window expires.
+			waitSeconds := int(math.Ceil(w.duration.Seconds() - now.Sub(oldest).Seconds()))
+			if waitSeconds < 1 {
+				waitSeconds = 1
+			}
+			return &rateLimitResult{
+				count:       count,
+				period:      w.label,
+				waitSeconds: waitSeconds,
+			}
+		}
+	}
+
+	return nil
+}
+
+// CheckAndRecordSend atomically checks the rate limit and records a new send
+// under a single file lock acquisition, eliminating the TOCTOU race that would
+// exist if CheckRateLimit and RecordSend were called separately. Expired
+// entries are cleaned before saving so the state file stays compact.
+func CheckAndRecordSend(statePath string) error {
+	// 1. Acquire file lock directly (not via LoadState/SaveState).
+	lock := flock.New(statePath + ".lock")
+	if err := lock.Lock(); err != nil {
+		return fmt.Errorf("acquiring lock: %w", err)
+	}
+	defer lock.Unlock()
+
+	// 2. Read state file directly.
+	var state State
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("reading state file: %w", err)
+		}
+		state.MessagesSent = []string{}
+	} else {
+		if err := json.Unmarshal(data, &state); err != nil {
+			return fmt.Errorf("parsing state file: %w", err)
+		}
+		if state.MessagesSent == nil {
+			state.MessagesSent = []string{}
+		}
+	}
+
+	// 3. Clean expired entries (FIX 2: cleaned state will be saved below).
+	state.CleanExpiredEntries()
+
+	// 4. Check rate limits.
+	now := time.Now().UTC()
+	result := checkLimits(&state, now, DefaultLimits)
+	if result != nil {
+		return fmt.Errorf(
+			"Rate limit exceeded: %d messages sent in last %s. Wait %d seconds before sending again.",
+			result.count, result.period, result.waitSeconds,
+		)
+	}
+
+	// 5. Record: append current timestamp.
+	state.MessagesSent = append(state.MessagesSent, now.Format(time.RFC3339))
+
+	// 6. Save state atomically (temp file + rename) without SaveState's own lock.
+	dir := filepath.Dir(statePath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("creating state directory: %w", err)
+	}
+
+	out, err := json.MarshalIndent(&state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling state: %w", err)
+	}
+
+	tmpFile := statePath + ".tmp"
+	if err := os.WriteFile(tmpFile, out, 0600); err != nil {
+		return fmt.Errorf("writing temp file: %w", err)
+	}
+
+	if err := os.Rename(tmpFile, statePath); err != nil {
+		os.Remove(tmpFile) // best-effort cleanup
+		return fmt.Errorf("renaming temp file: %w", err)
+	}
+
+	return nil
+}
+
+// RecordSend appends the current UTC timestamp to the persistent state file.
+// It MUST be called BEFORE the actual HTTP request so that the message is
+// counted even if the request subsequently fails (fail-safe principle).
+// Deprecated: Use CheckAndRecordSend for atomic check+record. Kept for
+// backward compatibility.
+func RecordSend(statePath string) error {
+	state, err := LoadState(statePath)
+	if err != nil {
+		return fmt.Errorf("loading state for record send: %w", err)
+	}
+
+	state.MessagesSent = append(state.MessagesSent, time.Now().UTC().Format(time.RFC3339))
+
+	if err := SaveState(statePath, state); err != nil {
+		return fmt.Errorf("saving state after record send: %w", err)
+	}
+
+	return nil
+}
