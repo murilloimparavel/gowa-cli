@@ -146,8 +146,10 @@ func TestTableFormatter_FormatEmpty(t *testing.T) {
 		t.Fatalf("Format error: %v", err)
 	}
 
-	if !strings.Contains(buf.String(), "No results found") {
-		t.Errorf("expected 'No results found' for empty data, got: %s", buf.String())
+	// "No results found." should go to stderr, not stdout.
+	// The stdout buffer should be empty.
+	if buf.Len() != 0 {
+		t.Errorf("expected empty stdout for no results, got: %s", buf.String())
 	}
 }
 
@@ -354,5 +356,255 @@ func TestAutoDetect_JsonTakesPrecedence(t *testing.T) {
 	got := AutoDetect(true, true)
 	if got != "json" {
 		t.Errorf("expected 'json' to take precedence, got %q", got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Improvement #6: JSON empty array
+// ---------------------------------------------------------------------------
+
+func TestJSONFormatter_FormatNilSlice(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("json", &buf)
+
+	var data []map[string]interface{} // nil slice
+	columns := []Column{{Name: "ID", Field: "id"}}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	got := strings.TrimSpace(buf.String())
+	if got != "[]" {
+		t.Errorf("expected '[]' for nil slice, got: %s", got)
+	}
+}
+
+func TestJSONFormatter_FormatNilData(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("json", &buf)
+
+	if err := f.Format(nil, nil); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	got := strings.TrimSpace(buf.String())
+	if got != "[]" {
+		t.Errorf("expected '[]' for nil data, got: %s", got)
+	}
+}
+
+func TestJSONFormatter_FormatEmptySlice(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("json", &buf)
+
+	data := []map[string]interface{}{}
+	columns := []Column{{Name: "ID", Field: "id"}}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	got := strings.TrimSpace(buf.String())
+	if got != "[]" {
+		t.Errorf("expected '[]' for empty slice, got: %s", got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Improvement #6: Quiet empty output
+// ---------------------------------------------------------------------------
+
+func TestQuietFormatter_FormatNilSlice(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("quiet", &buf)
+
+	var data []map[string]interface{}
+	columns := []Column{{Name: "ID", Field: "id"}}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	if buf.Len() != 0 {
+		t.Errorf("expected empty output for nil slice, got: %s", buf.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Improvement #8: FilterFields
+// ---------------------------------------------------------------------------
+
+func TestFilterFields_Map(t *testing.T) {
+	data := map[string]interface{}{
+		"id":     "123",
+		"name":   "Alpha",
+		"status": "ok",
+		"extra":  "ignored",
+	}
+
+	result := FilterFields(data, []string{"id", "status"})
+	m, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected map[string]interface{}, got %T", result)
+	}
+	if len(m) != 2 {
+		t.Errorf("expected 2 fields, got %d: %v", len(m), m)
+	}
+	if m["id"] != "123" {
+		t.Errorf("expected id=123, got %v", m["id"])
+	}
+	if m["status"] != "ok" {
+		t.Errorf("expected status=ok, got %v", m["status"])
+	}
+	if _, exists := m["extra"]; exists {
+		t.Error("field 'extra' should have been filtered out")
+	}
+}
+
+func TestFilterFields_SliceOfMaps(t *testing.T) {
+	data := []map[string]interface{}{
+		{"id": "1", "name": "Alpha", "extra": "x"},
+		{"id": "2", "name": "Beta", "extra": "y"},
+	}
+
+	result := FilterFields(data, []string{"id", "name"})
+	items, ok := result.([]map[string]interface{})
+	if !ok {
+		t.Fatalf("expected []map[string]interface{}, got %T", result)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	if _, exists := items[0]["extra"]; exists {
+		t.Error("field 'extra' should have been filtered out")
+	}
+	if items[1]["name"] != "Beta" {
+		t.Errorf("expected name=Beta, got %v", items[1]["name"])
+	}
+}
+
+func TestFilterFields_Struct(t *testing.T) {
+	type device struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	data := device{ID: "abc", Name: "Test", Status: "ok"}
+
+	result := FilterFields(data, []string{"id", "status"})
+	m, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected map[string]interface{}, got %T", result)
+	}
+	if m["id"] != "abc" {
+		t.Errorf("expected id=abc, got %v", m["id"])
+	}
+	if _, exists := m["name"]; exists {
+		t.Error("field 'name' should have been filtered out")
+	}
+}
+
+func TestFilterFields_StructSlice(t *testing.T) {
+	type device struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	data := []device{
+		{ID: "1", Name: "A", Status: "ok"},
+		{ID: "2", Name: "B", Status: "err"},
+	}
+
+	result := FilterFields(data, []string{"id"})
+	items, ok := result.([]map[string]interface{})
+	if !ok {
+		t.Fatalf("expected []map[string]interface{}, got %T", result)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	if len(items[0]) != 1 {
+		t.Errorf("expected 1 field per item, got %d: %v", len(items[0]), items[0])
+	}
+}
+
+func TestFilterFields_NilFields(t *testing.T) {
+	data := map[string]interface{}{"id": "123", "name": "test"}
+	result := FilterFields(data, nil)
+	// Should return data unchanged
+	m, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected map[string]interface{}, got %T", result)
+	}
+	if len(m) != 2 {
+		t.Errorf("nil fields should return all fields, got %d", len(m))
+	}
+}
+
+func TestFilterFields_EmptyFields(t *testing.T) {
+	data := map[string]interface{}{"id": "123"}
+	result := FilterFields(data, []string{})
+	m, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected map[string]interface{}, got %T", result)
+	}
+	if len(m) != 1 {
+		t.Errorf("empty fields should return all fields, got %d", len(m))
+	}
+}
+
+func TestFilterFields_NilData(t *testing.T) {
+	result := FilterFields(nil, []string{"id"})
+	if result != nil {
+		t.Errorf("expected nil for nil data, got %v", result)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Improvement #8: FilterColumns
+// ---------------------------------------------------------------------------
+
+func TestFilterColumns_SubsetMatch(t *testing.T) {
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+		{Name: "STATUS", Field: "status"},
+	}
+
+	filtered := FilterColumns(columns, []string{"id", "status"})
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 columns, got %d", len(filtered))
+	}
+	if filtered[0].Field != "id" {
+		t.Errorf("expected first column field=id, got %s", filtered[0].Field)
+	}
+	if filtered[1].Field != "status" {
+		t.Errorf("expected second column field=status, got %s", filtered[1].Field)
+	}
+}
+
+func TestFilterColumns_NilFields(t *testing.T) {
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+	}
+
+	filtered := FilterColumns(columns, nil)
+	if len(filtered) != 2 {
+		t.Errorf("nil fields should return all columns, got %d", len(filtered))
+	}
+}
+
+func TestFilterColumns_NoMatch(t *testing.T) {
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+	}
+
+	// No matching fields — should return original columns as fallback
+	filtered := FilterColumns(columns, []string{"nonexistent"})
+	if len(filtered) != 2 {
+		t.Errorf("no-match should return original columns, got %d", len(filtered))
 	}
 }

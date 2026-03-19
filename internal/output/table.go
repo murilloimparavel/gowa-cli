@@ -27,7 +27,7 @@ func (f *TableFormatter) Format(data interface{}, columns []Column) error {
 	}
 
 	if len(rows) == 0 {
-		fmt.Fprintln(f.w, "No results found.")
+		fmt.Fprintln(os.Stderr, "No results found.")
 		return nil
 	}
 

@@ -16,6 +16,15 @@ func (f *QuietFormatter) Format(data interface{}, columns []Column) error {
 		return f.FormatSingle(data)
 	}
 
+	// No output for nil data
+	if data == nil {
+		return nil
+	}
+	v := reflect.ValueOf(data)
+	if v.Kind() == reflect.Slice && v.IsNil() {
+		return nil
+	}
+
 	field := columns[0].Field
 
 	b, err := json.Marshal(data)
