@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/client"
-	"github.com/synkra/gowa-cli/internal/output"
-	"github.com/synkra/gowa-cli/internal/service"
+	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 var deviceCmd = &cobra.Command{

@@ -9,7 +9,7 @@ globs: ["**/*.go", "cmd/**", "internal/**"]
 
 GOWA CLI (`gowa`) is a Go CLI for WhatsApp, wrapping the GOWA REST API into agent-friendly commands.
 
-- Go 1.24+ | cobra + viper | Module: `github.com/synkra/gowa-cli`
+- Go 1.24+ | cobra + viper | Module: `github.com/murilloimparavel/gowa-cli`
 - Config: `~/.config/gowa/config.yaml` | State: `~/.config/gowa/state.json` | Audit: `~/.config/gowa/audit.log`
 
 ## Architecture

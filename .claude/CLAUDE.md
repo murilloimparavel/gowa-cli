@@ -6,7 +6,7 @@ GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp, powered by the GO
 
 - **Language:** Go 1.24+
 - **CLI framework:** cobra + viper
-- **Module:** `github.com/synkra/gowa-cli`
+- **Module:** `github.com/murilloimparavel/gowa-cli`
 - **Config:** `~/.config/gowa/config.yaml` (YAML, viper-managed)
 - **State:** `~/.config/gowa/state.json` (rate limit tracking)
 - **Audit:** `~/.config/gowa/audit.log` (JSONL, send operation log)
@@ -154,7 +154,8 @@ Config file: `~/.config/gowa/config.yaml`
 | password | GOWA_PASSWORD | — | Basic auth password |
 | device_id | GOWA_DEVICE_ID | — | Default device JID |
 | output | GOWA_OUTPUT | table | Default output format |
-| risk_accepted | — | false | Skip risk warning for send |
+| risk_accepted | GOWA_RISK_ACCEPTED | false | Skip risk warning for send |
+| timeout | GOWA_TIMEOUT | 30s | HTTP request timeout |
 
 ## Common Tasks
 

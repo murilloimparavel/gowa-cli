@@ -8,7 +8,7 @@ GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp. It wraps the GOWA
 
 - **Language:** Go 1.24+
 - **CLI Framework:** cobra (commands) + viper (config)
-- **Module:** `github.com/synkra/gowa-cli`
+- **Module:** `github.com/murilloimparavel/gowa-cli`
 - **Dependencies:** fatih/color (output), mattn/go-isatty (TTY detection), gofrs/flock (file locking)
 - **API Backend:** GOWA REST API (go-whatsapp-web-multidevice, typically via Docker)
 

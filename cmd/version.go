@@ -4,7 +4,7 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/output"
 )
 
 var versionCmd = &cobra.Command{

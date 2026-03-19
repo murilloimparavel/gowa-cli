@@ -1,4 +1,4 @@
-module github.com/synkra/gowa-cli
+module github.com/murilloimparavel/gowa-cli
 
 go 1.24.0
 
