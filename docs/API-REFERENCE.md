@@ -44,6 +44,9 @@ These flags are available on **every** command.
 | `--api-url` | string | `""` | GOWA server URL override (overrides config default) |
 | `--no-color` | bool | `false` | Disable colored output |
 | `--accept-risk` | bool | `false` | Accept risks of using unofficial WhatsApp API |
+| `--timeout` | string | `"30s"` | HTTP request timeout (e.g., `10s`, `1m`, `2m30s`) |
+
+> **Note:** The `--dry-run` flag is available on all `send` subcommands (text, image, file). See individual command docs.
 
 ---
 
@@ -72,6 +75,8 @@ All environment variables use the `GOWA_` prefix and map to config keys.
 | `GOWA_PASSWORD` | `password` | `""` | Basic auth password |
 | `GOWA_DEVICE_ID` | `device_id` | `""` | Default device JID |
 | `GOWA_OUTPUT` | `output` | `table` | Default output format |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | `false` | Skip risk warning for send operations |
+| `GOWA_TIMEOUT` | `timeout` | `30s` | HTTP request timeout (Go duration string) |
 
 Configuration file location: `~/.config/gowa/config.yaml` (permissions: `0600`)
 
@@ -129,7 +134,7 @@ gowa [command] [flags]
 **Examples:**
 ```bash
 # Quick start
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 gowa device list
 gowa send text --to 5511999999999 "Hello from CLI"
 ```
@@ -149,20 +154,21 @@ gowa auth login [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--url` | string | `""` | GOWA server URL |
+| `--api-url` | string | `""` | GOWA server URL |
+| `--url` | string | `""` | *(Deprecated: use `--api-url`)* Alias for `--api-url` |
 | `--username` | string | `""` | Basic auth username |
 | `--password` | string | `""` | Basic auth password |
 
 **Examples:**
 ```bash
 # Non-interactive (scripts, CI/CD, agents)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Interactive mode (prompts for each field)
 gowa auth login
 
 # Override only the URL, prompt for credentials
-gowa auth login --url http://192.168.1.100:3000
+gowa auth login --api-url http://192.168.1.100:3000
 ```
 
 **Exit codes:** `0` (success), `1` (parse error), `3` (auth failed), `5` (server unreachable)
@@ -359,8 +365,10 @@ gowa send text [message] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--to` | string | `""` | **Required.** Recipient phone number (E.164) or JID |
+| `--to` | string | `""` | **Required (or `--to-file`).** Recipient phone number (E.164) or JID |
+| `--to-file` | string | `""` | File with one phone number per line for batch sending |
 | `--reply` | string | `""` | Message ID to reply to |
+| `--dry-run` | bool | `false` | Validate inputs and preview the request without sending |
 
 **Examples:**
 ```bash
@@ -372,6 +380,15 @@ gowa send text --to 5511999999999 "This is a reply" --reply MSG_ID --accept-risk
 
 # Pipe message from stdin (agent-friendly)
 echo "Automated notification" | gowa send text --to 5511999999999 --accept-risk
+
+# Dry-run — validate without sending
+gowa send text --to 5511999999999 "Hello" --dry-run --accept-risk
+
+# Batch send to multiple recipients from a file
+gowa send text --to-file recipients.txt "Hello everyone" --accept-risk
+
+# Batch dry-run preview
+gowa send text --to-file recipients.txt "Hello" --dry-run --accept-risk
 ```
 
 **Exit codes:** `0` (success), `2` (missing `--accept-risk`, invalid input), `3` (auth error), `5` (server error), `6` (rate limited)
@@ -381,6 +398,8 @@ echo "Automated notification" | gowa send text --to 5511999999999 --accept-risk
 - Phone validation: 10-15 digits, optionally with `@s.whatsapp.net` suffix.
 - Stdin reading is capped at 64 KB.
 - If run in a TTY without arguments or stdin, returns an error.
+- `--to` and `--to-file` are mutually exclusive. The recipients file supports comments (`#`) and blank lines.
+- Batch sends include a 2-second delay between recipients. Stops immediately on rate limit (HTTP 429).
 
 ---
 
@@ -397,15 +416,23 @@ gowa send image [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--to` | string | `""` | **Required.** Recipient phone number or JID |
+| `--to` | string | `""` | **Required (or `--to-file`).** Recipient phone number or JID |
+| `--to-file` | string | `""` | File with one phone number per line for batch sending |
 | `--file` | string | `""` | **Required.** Path to image file |
 | `--caption` | string | `""` | Image caption text |
+| `--dry-run` | bool | `false` | Validate inputs and preview the request without sending |
 
 **Examples:**
 ```bash
 gowa send image --to 5511999999999 --file photo.jpg --accept-risk
 gowa send image --to 5511999999999 --file photo.jpg --caption "Look at this!" --accept-risk
 gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-risk
+
+# Dry-run — validate file and recipient without sending
+gowa send image --to 5511999999999 --file photo.jpg --dry-run --accept-risk
+
+# Batch send image to multiple recipients
+gowa send image --to-file recipients.txt --file photo.jpg --accept-risk
 ```
 
 **Exit codes:** `0` (success), `2` (missing flags, invalid file, unsupported extension, missing `--accept-risk`), `3` (auth error), `5` (server error), `6` (rate limited)
@@ -414,6 +441,7 @@ gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-ri
 - **Allowed image extensions:** `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`
 - File must exist and be a regular file (not a directory).
 - Risk acknowledgment required (same as `send text`).
+- `--to` and `--to-file` are mutually exclusive.
 
 ---
 
@@ -430,13 +458,21 @@ gowa send file [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--to` | string | `""` | **Required.** Recipient phone number or JID |
+| `--to` | string | `""` | **Required (or `--to-file`).** Recipient phone number or JID |
+| `--to-file` | string | `""` | File with one phone number per line for batch sending |
 | `--file` | string | `""` | **Required.** Path to file |
+| `--dry-run` | bool | `false` | Validate inputs and preview the request without sending |
 
 **Examples:**
 ```bash
 gowa send file --to 5511999999999 --file report.pdf --accept-risk
 gowa send file --to 5511999999999 --file data.xlsx --json --accept-risk
+
+# Dry-run — validate file and recipient without sending
+gowa send file --to 5511999999999 --file report.pdf --dry-run --accept-risk
+
+# Batch send file to multiple recipients
+gowa send file --to-file recipients.txt --file report.pdf --accept-risk
 ```
 
 **Exit codes:** `0` (success), `2` (missing flags, file not found, missing `--accept-risk`), `3` (auth error), `5` (server error), `6` (rate limited)
@@ -445,6 +481,7 @@ gowa send file --to 5511999999999 --file data.xlsx --json --accept-risk
 - No extension restriction (unlike `send image`). Any file type is accepted.
 - File must exist and be a regular file.
 - Risk acknowledgment required.
+- `--to` and `--to-file` are mutually exclusive.
 
 ---
 
@@ -686,6 +723,9 @@ Estas flags estao disponiveis em **todos** os comandos.
 | `--api-url` | string | `""` | Sobrescreve a URL do servidor GOWA (ignora config padrao) |
 | `--no-color` | bool | `false` | Desabilita saida colorida |
 | `--accept-risk` | bool | `false` | Aceita os riscos de usar a API nao-oficial do WhatsApp |
+| `--timeout` | string | `"30s"` | Timeout de requisicao HTTP (ex: `10s`, `1m`, `2m30s`) |
+
+> **Nota:** A flag `--dry-run` esta disponivel em todos os subcomandos `send` (text, image, file). Veja a documentacao de cada comando.
 
 ---
 
@@ -714,6 +754,8 @@ Todas as variaveis usam o prefixo `GOWA_` e mapeiam para chaves de configuracao.
 | `GOWA_PASSWORD` | `password` | `""` | Senha para autenticacao basica |
 | `GOWA_DEVICE_ID` | `device_id` | `""` | JID do dispositivo padrao |
 | `GOWA_OUTPUT` | `output` | `table` | Formato de saida padrao |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | `false` | Pular aviso de risco para operacoes de envio |
+| `GOWA_TIMEOUT` | `timeout` | `30s` | Timeout de requisicao HTTP (string de duracao Go) |
 
 Localizacao do arquivo de configuracao: `~/.config/gowa/config.yaml` (permissoes: `0600`)
 
@@ -771,7 +813,7 @@ gowa [comando] [flags]
 **Exemplos:**
 ```bash
 # Inicio rapido
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 gowa device list
 gowa send text --to 5511999999999 "Ola do CLI"
 ```
@@ -791,20 +833,21 @@ gowa auth login [flags]
 
 | Flag | Tipo | Padrao | Descricao |
 |------|------|--------|-----------|
-| `--url` | string | `""` | URL do servidor GOWA |
+| `--api-url` | string | `""` | URL do servidor GOWA |
+| `--url` | string | `""` | *(Descontinuada: use `--api-url`)* Alias para `--api-url` |
 | `--username` | string | `""` | Usuario para autenticacao basica |
 | `--password` | string | `""` | Senha para autenticacao basica |
 
 **Exemplos:**
 ```bash
 # Nao-interativo (scripts, CI/CD, agentes)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Modo interativo (solicita cada campo)
 gowa auth login
 
 # Sobrescrever apenas a URL, solicitar credenciais
-gowa auth login --url http://192.168.1.100:3000
+gowa auth login --api-url http://192.168.1.100:3000
 ```
 
 **Codigos de saida:** `0` (sucesso), `1` (erro de parse), `3` (auth falhou), `5` (servidor inacessivel)
@@ -1001,8 +1044,10 @@ gowa send text [mensagem] [flags]
 
 | Flag | Tipo | Padrao | Descricao |
 |------|------|--------|-----------|
-| `--to` | string | `""` | **Obrigatorio.** Numero do destinatario (E.164) ou JID |
+| `--to` | string | `""` | **Obrigatorio (ou `--to-file`).** Numero do destinatario (E.164) ou JID |
+| `--to-file` | string | `""` | Arquivo com um numero de telefone por linha para envio em lote |
 | `--reply` | string | `""` | ID da mensagem para responder |
+| `--dry-run` | bool | `false` | Valida entradas e visualiza a requisicao sem enviar |
 
 **Exemplos:**
 ```bash
@@ -1014,6 +1059,15 @@ gowa send text --to 5511999999999 "Esta e uma resposta" --reply MSG_ID --accept-
 
 # Pipe de mensagem via stdin (amigavel para agentes)
 echo "Notificacao automatica" | gowa send text --to 5511999999999 --accept-risk
+
+# Dry-run — validar sem enviar
+gowa send text --to 5511999999999 "Ola" --dry-run --accept-risk
+
+# Envio em lote para multiplos destinatarios de um arquivo
+gowa send text --to-file destinatarios.txt "Ola a todos" --accept-risk
+
+# Dry-run em lote
+gowa send text --to-file destinatarios.txt "Ola" --dry-run --accept-risk
 ```
 
 **Codigos de saida:** `0` (sucesso), `2` (`--accept-risk` ausente, entrada invalida), `3` (erro de auth), `5` (erro do servidor), `6` (rate limited)
@@ -1023,6 +1077,8 @@ echo "Notificacao automatica" | gowa send text --to 5511999999999 --accept-risk
 - Validacao de telefone: 10-15 digitos, opcionalmente com sufixo `@s.whatsapp.net`.
 - Leitura do stdin limitada a 64 KB.
 - Se executado em TTY sem argumentos ou stdin, retorna um erro.
+- `--to` e `--to-file` sao mutuamente exclusivos. O arquivo de destinatarios suporta comentarios (`#`) e linhas em branco.
+- Envios em lote incluem atraso de 2 segundos entre destinatarios. Para imediatamente em caso de rate limit (HTTP 429).
 
 ---
 
@@ -1039,15 +1095,23 @@ gowa send image [flags]
 
 | Flag | Tipo | Padrao | Descricao |
 |------|------|--------|-----------|
-| `--to` | string | `""` | **Obrigatorio.** Numero do destinatario ou JID |
+| `--to` | string | `""` | **Obrigatorio (ou `--to-file`).** Numero do destinatario ou JID |
+| `--to-file` | string | `""` | Arquivo com um numero de telefone por linha para envio em lote |
 | `--file` | string | `""` | **Obrigatorio.** Caminho do arquivo de imagem |
 | `--caption` | string | `""` | Legenda da imagem |
+| `--dry-run` | bool | `false` | Valida entradas e visualiza a requisicao sem enviar |
 
 **Exemplos:**
 ```bash
 gowa send image --to 5511999999999 --file foto.jpg --accept-risk
 gowa send image --to 5511999999999 --file foto.jpg --caption "Olha isso!" --accept-risk
 gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-risk
+
+# Dry-run — validar arquivo e destinatario sem enviar
+gowa send image --to 5511999999999 --file foto.jpg --dry-run --accept-risk
+
+# Envio em lote de imagem para multiplos destinatarios
+gowa send image --to-file destinatarios.txt --file foto.jpg --accept-risk
 ```
 
 **Codigos de saida:** `0` (sucesso), `2` (flags ausentes, arquivo invalido, extensao nao suportada, `--accept-risk` ausente), `3` (erro de auth), `5` (erro do servidor), `6` (rate limited)
@@ -1056,6 +1120,7 @@ gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-ri
 - **Extensoes de imagem permitidas:** `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`
 - O arquivo deve existir e ser um arquivo regular (nao um diretorio).
 - Aceitacao de risco obrigatoria (mesmo que `send text`).
+- `--to` e `--to-file` sao mutuamente exclusivos.
 
 ---
 
@@ -1072,13 +1137,21 @@ gowa send file [flags]
 
 | Flag | Tipo | Padrao | Descricao |
 |------|------|--------|-----------|
-| `--to` | string | `""` | **Obrigatorio.** Numero do destinatario ou JID |
+| `--to` | string | `""` | **Obrigatorio (ou `--to-file`).** Numero do destinatario ou JID |
+| `--to-file` | string | `""` | Arquivo com um numero de telefone por linha para envio em lote |
 | `--file` | string | `""` | **Obrigatorio.** Caminho do arquivo |
+| `--dry-run` | bool | `false` | Valida entradas e visualiza a requisicao sem enviar |
 
 **Exemplos:**
 ```bash
 gowa send file --to 5511999999999 --file relatorio.pdf --accept-risk
 gowa send file --to 5511999999999 --file dados.xlsx --json --accept-risk
+
+# Dry-run — validar arquivo e destinatario sem enviar
+gowa send file --to 5511999999999 --file relatorio.pdf --dry-run --accept-risk
+
+# Envio em lote de arquivo para multiplos destinatarios
+gowa send file --to-file destinatarios.txt --file relatorio.pdf --accept-risk
 ```
 
 **Codigos de saida:** `0` (sucesso), `2` (flags ausentes, arquivo nao encontrado, `--accept-risk` ausente), `3` (erro de auth), `5` (erro do servidor), `6` (rate limited)
@@ -1087,6 +1160,7 @@ gowa send file --to 5511999999999 --file dados.xlsx --json --accept-risk
 - Sem restricao de extensao (diferente de `send image`). Qualquer tipo de arquivo e aceito.
 - O arquivo deve existir e ser um arquivo regular.
 - Aceitacao de risco obrigatoria.
+- `--to` e `--to-file` sao mutuamente exclusivos.
 
 ---
 
@@ -1321,6 +1395,9 @@ Estas flags estan disponibles en **todos** los comandos.
 | `--api-url` | string | `""` | Sobreescribe la URL del servidor GOWA (ignora config por defecto) |
 | `--no-color` | bool | `false` | Deshabilita salida con color |
 | `--accept-risk` | bool | `false` | Acepta los riesgos de usar la API no oficial de WhatsApp |
+| `--timeout` | string | `"30s"` | Timeout de solicitud HTTP (ej: `10s`, `1m`, `2m30s`) |
+
+> **Nota:** La flag `--dry-run` esta disponible en todos los subcomandos `send` (text, image, file). Vea la documentacion de cada comando.
 
 ---
 
@@ -1349,6 +1426,8 @@ Todas las variables usan el prefijo `GOWA_` y se mapean a claves de configuracio
 | `GOWA_PASSWORD` | `password` | `""` | Contrasena para autenticacion basica |
 | `GOWA_DEVICE_ID` | `device_id` | `""` | JID del dispositivo por defecto |
 | `GOWA_OUTPUT` | `output` | `table` | Formato de salida por defecto |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | `false` | Omitir aviso de riesgo para operaciones de envio |
+| `GOWA_TIMEOUT` | `timeout` | `30s` | Timeout de solicitud HTTP (cadena de duracion Go) |
 
 Ubicacion del archivo de configuracion: `~/.config/gowa/config.yaml` (permisos: `0600`)
 
@@ -1406,7 +1485,7 @@ gowa [comando] [flags]
 **Ejemplos:**
 ```bash
 # Inicio rapido
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 gowa device list
 gowa send text --to 5511999999999 "Hola desde CLI"
 ```
@@ -1426,20 +1505,21 @@ gowa auth login [flags]
 
 | Flag | Tipo | Por defecto | Descripcion |
 |------|------|-------------|-------------|
-| `--url` | string | `""` | URL del servidor GOWA |
+| `--api-url` | string | `""` | URL del servidor GOWA |
+| `--url` | string | `""` | *(Obsoleta: use `--api-url`)* Alias para `--api-url` |
 | `--username` | string | `""` | Usuario para autenticacion basica |
 | `--password` | string | `""` | Contrasena para autenticacion basica |
 
 **Ejemplos:**
 ```bash
 # No interactivo (scripts, CI/CD, agentes)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Modo interactivo (solicita cada campo)
 gowa auth login
 
 # Sobreescribir solo la URL, solicitar credenciales
-gowa auth login --url http://192.168.1.100:3000
+gowa auth login --api-url http://192.168.1.100:3000
 ```
 
 **Codigos de salida:** `0` (exito), `1` (error de parseo), `3` (auth fallida), `5` (servidor inalcanzable)
@@ -1636,8 +1716,10 @@ gowa send text [mensaje] [flags]
 
 | Flag | Tipo | Por defecto | Descripcion |
 |------|------|-------------|-------------|
-| `--to` | string | `""` | **Obligatorio.** Numero del destinatario (E.164) o JID |
+| `--to` | string | `""` | **Obligatorio (o `--to-file`).** Numero del destinatario (E.164) o JID |
+| `--to-file` | string | `""` | Archivo con un numero de telefono por linea para envio por lotes |
 | `--reply` | string | `""` | ID del mensaje a responder |
+| `--dry-run` | bool | `false` | Valida entradas y visualiza la solicitud sin enviar |
 
 **Ejemplos:**
 ```bash
@@ -1649,6 +1731,15 @@ gowa send text --to 5511999999999 "Esta es una respuesta" --reply MSG_ID --accep
 
 # Pipe de mensaje via stdin (amigable para agentes)
 echo "Notificacion automatica" | gowa send text --to 5511999999999 --accept-risk
+
+# Dry-run — validar sin enviar
+gowa send text --to 5511999999999 "Hola" --dry-run --accept-risk
+
+# Envio por lotes a multiples destinatarios desde un archivo
+gowa send text --to-file destinatarios.txt "Hola a todos" --accept-risk
+
+# Dry-run por lotes
+gowa send text --to-file destinatarios.txt "Hola" --dry-run --accept-risk
 ```
 
 **Codigos de salida:** `0` (exito), `2` (`--accept-risk` ausente, entrada invalida), `3` (error de auth), `5` (error del servidor), `6` (rate limited)
@@ -1658,6 +1749,8 @@ echo "Notificacion automatica" | gowa send text --to 5511999999999 --accept-risk
 - Validacion de telefono: 10-15 digitos, opcionalmente con sufijo `@s.whatsapp.net`.
 - Lectura de stdin limitada a 64 KB.
 - Si se ejecuta en TTY sin argumentos ni stdin, retorna un error.
+- `--to` y `--to-file` son mutuamente exclusivos. El archivo de destinatarios soporta comentarios (`#`) y lineas en blanco.
+- Los envios por lotes incluyen un retraso de 2 segundos entre destinatarios. Se detiene inmediatamente en caso de rate limit (HTTP 429).
 
 ---
 
@@ -1674,15 +1767,23 @@ gowa send image [flags]
 
 | Flag | Tipo | Por defecto | Descripcion |
 |------|------|-------------|-------------|
-| `--to` | string | `""` | **Obligatorio.** Numero del destinatario o JID |
+| `--to` | string | `""` | **Obligatorio (o `--to-file`).** Numero del destinatario o JID |
+| `--to-file` | string | `""` | Archivo con un numero de telefono por linea para envio por lotes |
 | `--file` | string | `""` | **Obligatorio.** Ruta al archivo de imagen |
 | `--caption` | string | `""` | Leyenda de la imagen |
+| `--dry-run` | bool | `false` | Valida entradas y visualiza la solicitud sin enviar |
 
 **Ejemplos:**
 ```bash
 gowa send image --to 5511999999999 --file foto.jpg --accept-risk
 gowa send image --to 5511999999999 --file foto.jpg --caption "Mira esto!" --accept-risk
 gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-risk
+
+# Dry-run — validar archivo y destinatario sin enviar
+gowa send image --to 5511999999999 --file foto.jpg --dry-run --accept-risk
+
+# Envio por lotes de imagen a multiples destinatarios
+gowa send image --to-file destinatarios.txt --file foto.jpg --accept-risk
 ```
 
 **Codigos de salida:** `0` (exito), `2` (flags ausentes, archivo invalido, extension no soportada, `--accept-risk` ausente), `3` (error de auth), `5` (error del servidor), `6` (rate limited)
@@ -1691,6 +1792,7 @@ gowa send image --to 5511999999999 --file /tmp/screenshot.png --json --accept-ri
 - **Extensiones de imagen permitidas:** `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`
 - El archivo debe existir y ser un archivo regular (no un directorio).
 - Aceptacion de riesgo obligatoria (igual que `send text`).
+- `--to` y `--to-file` son mutuamente exclusivos.
 
 ---
 
@@ -1707,13 +1809,21 @@ gowa send file [flags]
 
 | Flag | Tipo | Por defecto | Descripcion |
 |------|------|-------------|-------------|
-| `--to` | string | `""` | **Obligatorio.** Numero del destinatario o JID |
+| `--to` | string | `""` | **Obligatorio (o `--to-file`).** Numero del destinatario o JID |
+| `--to-file` | string | `""` | Archivo con un numero de telefono por linea para envio por lotes |
 | `--file` | string | `""` | **Obligatorio.** Ruta al archivo |
+| `--dry-run` | bool | `false` | Valida entradas y visualiza la solicitud sin enviar |
 
 **Ejemplos:**
 ```bash
 gowa send file --to 5511999999999 --file reporte.pdf --accept-risk
 gowa send file --to 5511999999999 --file datos.xlsx --json --accept-risk
+
+# Dry-run — validar archivo y destinatario sin enviar
+gowa send file --to 5511999999999 --file reporte.pdf --dry-run --accept-risk
+
+# Envio por lotes de archivo a multiples destinatarios
+gowa send file --to-file destinatarios.txt --file reporte.pdf --accept-risk
 ```
 
 **Codigos de salida:** `0` (exito), `2` (flags ausentes, archivo no encontrado, `--accept-risk` ausente), `3` (error de auth), `5` (error del servidor), `6` (rate limited)
@@ -1722,6 +1832,7 @@ gowa send file --to 5511999999999 --file datos.xlsx --json --accept-risk
 - Sin restriccion de extension (a diferencia de `send image`). Cualquier tipo de archivo es aceptado.
 - El archivo debe existir y ser un archivo regular.
 - Aceptacion de riesgo obligatoria.
+- `--to` y `--to-file` son mutuamente exclusivos.
 
 ---
 

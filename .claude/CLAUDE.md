@@ -15,9 +15,9 @@ GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp, powered by the GO
 
 ```
 cmd/                    # Cobra command definitions (one file per command group)
-  root.go               # Root command, RunContext, global flags (--json, --quiet, --device, --api-url)
+  root.go               # Root command, RunContext, global flags (--json, --quiet, --device, --api-url, --timeout)
   auth.go               # auth login | status | logout
-  send.go               # send text | image | file (requires --accept-risk)
+  send.go               # send text | image | file (requires --accept-risk; supports --dry-run, --to-file)
   device.go             # device list | status | use | login
   chat.go               # chat list | messages
   api.go                # api <METHOD> <PATH> (escape hatch for raw API calls)
@@ -39,6 +39,7 @@ internal/
     table.go            # TableFormatter — human-readable tabular output
     quiet.go            # QuietFormatter — bare values for scripting
     formatter.go        # Formatter interface, JSONFormatter, New() factory, AutoDetect()
+    json.go             # FilterFields() for output field filtering
   service/              # Business logic layer between commands and client
     send.go             # SendService (Text, Image, File) — audit-integrated
     device.go           # DeviceService (List, Status, Login)
@@ -78,6 +79,8 @@ All user-facing errors MUST use `client.CLIError` with:
 - `Message`: human-readable message
 - `Recovery`: actionable hint for the user
 
+When `--json` is active, CLIError is serialized as structured JSON to stderr (not stdout), so agents can parse errors programmatically.
+
 ```go
 return &client.CLIError{
     Type:     "usage_error",
@@ -91,6 +94,7 @@ return &client.CLIError{
 Never write directly to stdout in commands. Always use `runCtx.Formatter`:
 - `Format(data, columns)` for lists/tables
 - `FormatSingle(data)` for single objects
+- `FilterFields(data, fields)` for selecting specific output fields (e.g., `--fields id,name`)
 
 ### Input Validation — Always use safety package
 All user input MUST be validated before use:
@@ -119,9 +123,10 @@ These rules protect users from WhatsApp account bans. Never bypass them.
 1. **Rate Limiter:** Never bypass or weaken rate limits (3/min, 30/hr, 200/day). Use `safety.CheckAndRecordSend()` for atomic check+record.
 2. **Input Validation:** Always validate phone numbers, file paths, and dates before processing.
 3. **Audit Log:** All send operations MUST be logged via `safety.LogSendOperation()`. The service layer handles this.
-4. **Risk Acknowledgment:** Send operations require `--accept-risk` flag or `risk_accepted: true` in config.
+4. **Risk Acknowledgment:** Send operations require `--accept-risk` flag or `risk_accepted: true` in config. In CI/CD, set `GOWA_RISK_ACCEPTED=true`.
 5. **Fail-Safe Recording:** Rate limit state is recorded BEFORE the HTTP request (fail-safe principle).
 6. **File Locking:** State and audit files use `gofrs/flock` for concurrent access safety.
+7. **Dry Run:** The `--dry-run` flag skips the actual HTTP send but still validates all inputs. It does NOT record to rate limiter or audit log.
 
 ## Exit Codes
 

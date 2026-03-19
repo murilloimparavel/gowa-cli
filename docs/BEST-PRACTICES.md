@@ -216,6 +216,25 @@ done < "$RECIPIENTS_FILE"
 echo "Done: $SENT sent, $FAILED failed"
 ```
 
+### Batch Send with --to-file (Built-in Rate Safety)
+
+Instead of managing delays yourself, use `--to-file` for batch sends. The CLI applies a built-in 2-second delay between recipients and stops the batch on rate limit errors:
+
+```bash
+# recipients.txt — one phone number per line (# comments and blank lines are skipped)
+# 5511999999999
+# 5511888888888
+
+# Dry-run first to validate all recipients
+gowa send text --to-file recipients.txt "Hello everyone" --accept-risk --json --dry-run
+
+# Send for real
+gowa send text --to-file recipients.txt "Hello everyone" --accept-risk --json
+
+# Send image to multiple recipients
+gowa send image --to-file recipients.txt --file report.png --caption "Monthly report" --accept-risk --json
+```
+
 ### Example: Monitoring Script with Chat Messages
 
 ```bash
@@ -256,6 +275,24 @@ echo "$STATUS" > "$STATE_FILE"
 
 AI agents that have shell access can use GOWA CLI as a tool for WhatsApp communication. Follow these patterns for reliable integration.
 
+### Always Dry-Run Before Sending
+
+The `--dry-run` flag validates all inputs (phone, file, extension) and previews the operation without sending. This is the recommended pattern for AI agents:
+
+```bash
+# Step 1: Dry-run to validate
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json --dry-run
+if [ $? -ne 0 ]; then
+  echo "Validation failed — do not send"
+  exit 1
+fi
+
+# Step 2: Send for real (only after dry-run succeeds)
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json
+```
+
+This prevents wasting rate limit tokens on invalid inputs and catches hallucinated phone numbers or file paths before they reach the API.
+
 ### Use --json Flag, Parse with jq
 
 ```bash
@@ -270,6 +307,8 @@ echo "$MESSAGES" | jq -r '.[] | "[\(.from)] \(.text)"'
 
 ### Handle Exit Codes Programmatically
 
+With `--json`, errors are written to stderr as structured JSON (fields: `error`, `type`, `code`, `message`, `recovery`):
+
 ```bash
 # Agent checks if it can send before attempting
 gowa auth status --json > /dev/null 2>&1
@@ -278,12 +317,12 @@ if [ $? -ne 0 ]; then
   exit 1
 fi
 
-# Agent sends with error handling
-OUTPUT=$(gowa send text --to "$PHONE" "$MSG" --accept-risk --json 2>&1)
+# Agent sends with error handling (--json errors go to stderr)
+OUTPUT=$(gowa send text --to "$PHONE" "$MSG" --accept-risk --json 2>/tmp/gowa-err.json)
 if [ $? -eq 0 ]; then
   echo "Message sent: $(echo "$OUTPUT" | jq -r '.message_id')"
 else
-  echo "Send failed: $OUTPUT"
+  echo "Send failed: $(jq -r '.message' /tmp/gowa-err.json)"
 fi
 ```
 
@@ -491,15 +530,32 @@ Store credentials in CI secrets, never in code.
 
 ### --accept-risk in CI Environment
 
-The first send requires `--accept-risk`. For CI, persist it in config:
+The first send requires `--accept-risk`. For CI, use the environment variable or persist in config:
 
 ```bash
-# One-time setup step in CI
+# Option A: Environment variable (recommended for CI)
+export GOWA_RISK_ACCEPTED=true
+
+# Option B: Persist in config file
 mkdir -p ~/.config/gowa
 echo "risk_accepted: true" >> ~/.config/gowa/config.yaml
 ```
 
 Or pass `--accept-risk` on every send command.
+
+### Timeout Configuration
+
+For slow connections or high-latency environments, configure the HTTP timeout:
+
+```bash
+# Environment variable
+export GOWA_TIMEOUT=60s
+
+# Or per-command flag
+gowa send text --to "$PHONE" "Hello" --accept-risk --timeout 60s
+```
+
+Valid duration formats: `10s`, `1m`, `2m30s`. Default is `30s`.
 
 ### Audit Log for Compliance
 
@@ -723,6 +779,21 @@ else
 fi
 ```
 
+### Do NOT Send Without --dry-run First (Agents)
+
+```bash
+# WRONG — agent sends directly without validating
+gowa send text --to "$PHONE" "Hello" --accept-risk --json
+
+# RIGHT — agent validates first, then sends
+gowa send text --to "$PHONE" "Hello" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "Hello" --accept-risk --json
+fi
+```
+
+A dry-run catches hallucinated phone numbers and invalid files without consuming a rate limit token.
+
 ### Do NOT Run Multiple CLI Instances Simultaneously
 
 The state file (`~/.config/gowa/state.json`) uses file locking, but concurrent writes can cause contention:
@@ -733,7 +804,10 @@ echo "5511111111111
 5522222222222
 5533333333333" | xargs -P 4 -I {} gowa send text --to {} "Hello" --accept-risk
 
-# RIGHT — sequential with delay
+# RIGHT — use --to-file for batch (built-in delays)
+gowa send text --to-file phones.txt "Hello" --accept-risk --json
+
+# OR — sequential with delay
 while read -r phone; do
   gowa send text --to "$phone" "Hello" --accept-risk --json
   sleep 25
@@ -800,6 +874,15 @@ done < phones.txt
 1. Pass `--accept-risk` on your first send command
 2. Or add to config: `gowa send text --to 5511999999999 "test" --accept-risk`
 3. For CI: set `risk_accepted: true` in `~/.config/gowa/config.yaml`
+
+### Request Timeout (Slow Connection)
+
+**Symptom:** Command hangs or returns timeout error on slow networks.
+
+**Fix:**
+1. Increase timeout: `gowa send text --to "$PHONE" "Hello" --accept-risk --timeout 60s`
+2. Or set globally: `export GOWA_TIMEOUT=60s`
+3. Valid formats: `10s`, `1m`, `2m30s`. Default is `30s`.
 
 ### State File Locked
 
@@ -1021,6 +1104,23 @@ done < "$ARQUIVO_DESTINATARIOS"
 echo "Concluido: $ENVIADOS enviados, $FALHAS falhas"
 ```
 
+### Envio em Lote com --to-file (Seguranca de Rate Integrada)
+
+Em vez de gerenciar delays manualmente, use `--to-file` para envios em lote. O CLI aplica um delay integrado de 2 segundos entre destinatarios e para o lote em erros de rate limit:
+
+```bash
+# destinatarios.txt — um numero de telefone por linha (# comentarios e linhas em branco sao ignorados)
+
+# Dry-run primeiro para validar todos os destinatarios
+gowa send text --to-file destinatarios.txt "Ola a todos" --accept-risk --json --dry-run
+
+# Enviar de verdade
+gowa send text --to-file destinatarios.txt "Ola a todos" --accept-risk --json
+
+# Enviar imagem para multiplos destinatarios
+gowa send image --to-file destinatarios.txt --file relatorio.png --caption "Relatorio mensal" --accept-risk --json
+```
+
 ### Exemplo: Script de Monitoramento com Mensagens de Chat
 
 ```bash
@@ -1059,6 +1159,24 @@ echo "$STATUS" > "$ARQUIVO_ESTADO"
 
 Agentes IA com acesso ao shell podem usar o GOWA CLI como ferramenta para comunicacao via WhatsApp. Siga esses padroes para integracao confiavel.
 
+### Sempre Faca Dry-Run Antes de Enviar
+
+A flag `--dry-run` valida todas as entradas (telefone, arquivo, extensao) e visualiza a operacao sem enviar. Este e o padrao recomendado para agentes IA:
+
+```bash
+# Passo 1: Dry-run para validar
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json --dry-run
+if [ $? -ne 0 ]; then
+  echo "Validacao falhou — nao enviar"
+  exit 1
+fi
+
+# Passo 2: Enviar de verdade (somente apos dry-run bem-sucedido)
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json
+```
+
+Isso previne desperdicio de tokens de rate limit em entradas invalidas e captura numeros de telefone alucinados ou caminhos de arquivo antes que cheguem a API.
+
 ### Use Flag --json, Parse com jq
 
 ```bash
@@ -1069,6 +1187,20 @@ echo "$CHATS" | jq -r '.[] | "\(.name): \(.last_message)"'
 # Agente le historico de mensagens
 MENSAGENS=$(gowa chat messages 5511999999999 --json --limit 20 --since "2026-01-01T00:00:00Z")
 echo "$MENSAGENS" | jq -r '.[] | "[\(.from)] \(.text)"'
+```
+
+### Trate Erros com --json no stderr
+
+Com `--json`, erros sao escritos no stderr como JSON estruturado (campos: `error`, `type`, `code`, `message`, `recovery`):
+
+```bash
+# Agente envia com tratamento de erros (erros --json vao para stderr)
+OUTPUT=$(gowa send text --to "$PHONE" "$MSG" --accept-risk --json 2>/tmp/gowa-err.json)
+if [ $? -eq 0 ]; then
+  echo "Mensagem enviada: $(echo "$OUTPUT" | jq -r '.message_id')"
+else
+  echo "Envio falhou: $(jq -r '.message' /tmp/gowa-err.json)"
+fi
 ```
 
 ### Nunca Faca Loop de Envio Sem Sleep
@@ -1163,10 +1295,27 @@ Armazene credenciais em secrets do CI, nunca no codigo.
 ### --accept-risk em Ambiente CI
 
 ```bash
-# Etapa de setup unica no CI
+# Opcao A: Variavel de ambiente (recomendado para CI)
+export GOWA_RISK_ACCEPTED=true
+
+# Opcao B: Persistir no arquivo de config
 mkdir -p ~/.config/gowa
 echo "risk_accepted: true" >> ~/.config/gowa/config.yaml
 ```
+
+### Configuracao de Timeout
+
+Para conexoes lentas ou ambientes de alta latencia, configure o timeout HTTP:
+
+```bash
+# Variavel de ambiente
+export GOWA_TIMEOUT=60s
+
+# Ou flag por comando
+gowa send text --to "$PHONE" "Ola" --accept-risk --timeout 60s
+```
+
+Formatos de duracao validos: `10s`, `1m`, `2m30s`. Padrao e `30s`.
 
 ### Log de Auditoria para Compliance
 
@@ -1269,13 +1418,31 @@ if [ $EC -eq 6 ]; then
 fi
 ```
 
+### NAO Envie Sem --dry-run Primeiro (Agentes)
+
+```bash
+# ERRADO — agente envia diretamente sem validar
+gowa send text --to "$PHONE" "Ola" --accept-risk --json
+
+# CERTO — agente valida primeiro, depois envia
+gowa send text --to "$PHONE" "Ola" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "Ola" --accept-risk --json
+fi
+```
+
+Um dry-run captura numeros de telefone alucinados e arquivos invalidos sem consumir um token de rate limit.
+
 ### NAO Execute Multiplas Instancias Simultaneamente
 
 ```bash
 # ERRADO — envios em paralelo
 xargs -P 4 -I {} gowa send text --to {} "Ola" --accept-risk < phones.txt
 
-# CERTO — sequencial com delay
+# CERTO — use --to-file para lote (delays integrados)
+gowa send text --to-file phones.txt "Ola" --accept-risk --json
+
+# OU — sequencial com delay
 while read -r telefone; do
   gowa send text --to "$telefone" "Ola" --accept-risk --json
   sleep 25
@@ -1323,6 +1490,15 @@ done < phones.txt
 1. Use formato E.164 sem sinal `+`: `5511999999999` (codigo do pais + numero)
 2. Ou use JID completo: `5511999999999@s.whatsapp.net`
 3. Sem tracos, espacos ou parenteses
+
+### Timeout de Requisicao (Conexao Lenta)
+
+**Sintoma:** Comando trava ou retorna erro de timeout em redes lentas.
+
+**Solucao:**
+1. Aumente o timeout: `gowa send text --to "$PHONE" "Ola" --accept-risk --timeout 60s`
+2. Ou defina globalmente: `export GOWA_TIMEOUT=60s`
+3. Formatos validos: `10s`, `1m`, `2m30s`. Padrao e `30s`.
 
 ### Arquivo de Estado Travado
 
@@ -1539,6 +1715,23 @@ done < "$ARCHIVO_DESTINATARIOS"
 echo "Completado: $ENVIADOS enviados, $FALLOS fallos"
 ```
 
+### Envio en Lote con --to-file (Seguridad de Rate Integrada)
+
+En lugar de gestionar delays manualmente, use `--to-file` para envios en lote. El CLI aplica un delay integrado de 2 segundos entre destinatarios y detiene el lote en errores de rate limit:
+
+```bash
+# destinatarios.txt — un numero de telefono por linea (# comentarios y lineas en blanco se ignoran)
+
+# Dry-run primero para validar todos los destinatarios
+gowa send text --to-file destinatarios.txt "Hola a todos" --accept-risk --json --dry-run
+
+# Enviar de verdad
+gowa send text --to-file destinatarios.txt "Hola a todos" --accept-risk --json
+
+# Enviar imagen a multiples destinatarios
+gowa send image --to-file destinatarios.txt --file reporte.png --caption "Reporte mensual" --accept-risk --json
+```
+
 ### Ejemplo: Script de Monitoreo con Mensajes de Chat
 
 ```bash
@@ -1577,6 +1770,24 @@ echo "$STATUS" > "$ARCHIVO_ESTADO"
 
 Los agentes IA con acceso al shell pueden usar GOWA CLI como herramienta para comunicacion via WhatsApp. Siga estos patrones para una integracion confiable.
 
+### Siempre Haga Dry-Run Antes de Enviar
+
+El flag `--dry-run` valida todas las entradas (telefono, archivo, extension) y previsualiza la operacion sin enviar. Este es el patron recomendado para agentes IA:
+
+```bash
+# Paso 1: Dry-run para validar
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json --dry-run
+if [ $? -ne 0 ]; then
+  echo "Validacion fallo — no enviar"
+  exit 1
+fi
+
+# Paso 2: Enviar de verdad (solo despues de dry-run exitoso)
+gowa send text --to "$PHONE" "$MSG" --accept-risk --json
+```
+
+Esto previene desperdiciar tokens de rate limit en entradas invalidas y captura numeros de telefono alucinados o rutas de archivo antes de que lleguen a la API.
+
 ### Use Flag --json, Parsee con jq
 
 ```bash
@@ -1587,6 +1798,20 @@ echo "$CHATS" | jq -r '.[] | "\(.name): \(.last_message)"'
 # Agente lee historial de mensajes
 MENSAJES=$(gowa chat messages 5511999999999 --json --limit 20 --since "2026-01-01T00:00:00Z")
 echo "$MENSAJES" | jq -r '.[] | "[\(.from)] \(.text)"'
+```
+
+### Trate Errores con --json en stderr
+
+Con `--json`, los errores se escriben en stderr como JSON estructurado (campos: `error`, `type`, `code`, `message`, `recovery`):
+
+```bash
+# Agente envia con manejo de errores (errores --json van a stderr)
+OUTPUT=$(gowa send text --to "$PHONE" "$MSG" --accept-risk --json 2>/tmp/gowa-err.json)
+if [ $? -eq 0 ]; then
+  echo "Mensaje enviado: $(echo "$OUTPUT" | jq -r '.message_id')"
+else
+  echo "Envio fallo: $(jq -r '.message' /tmp/gowa-err.json)"
+fi
 ```
 
 ### Nunca Haga Loop de Envio Sin Sleep
@@ -1705,10 +1930,27 @@ Almacene credenciales en secrets de CI, nunca en codigo.
 ### --accept-risk en Entorno CI
 
 ```bash
-# Paso de setup unico en CI
+# Opcion A: Variable de entorno (recomendado para CI)
+export GOWA_RISK_ACCEPTED=true
+
+# Opcion B: Persistir en archivo de config
 mkdir -p ~/.config/gowa
 echo "risk_accepted: true" >> ~/.config/gowa/config.yaml
 ```
+
+### Configuracion de Timeout
+
+Para conexiones lentas o entornos de alta latencia, configure el timeout HTTP:
+
+```bash
+# Variable de entorno
+export GOWA_TIMEOUT=60s
+
+# O flag por comando
+gowa send text --to "$PHONE" "Hola" --accept-risk --timeout 60s
+```
+
+Formatos de duracion validos: `10s`, `1m`, `2m30s`. Predeterminado es `30s`.
 
 ### Control de Flujo Basado en Exit Code
 
@@ -1894,13 +2136,31 @@ else
 fi
 ```
 
+### NO Envie Sin --dry-run Primero (Agentes)
+
+```bash
+# MAL — agente envia directamente sin validar
+gowa send text --to "$PHONE" "Hola" --accept-risk --json
+
+# BIEN — agente valida primero, luego envia
+gowa send text --to "$PHONE" "Hola" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "Hola" --accept-risk --json
+fi
+```
+
+Un dry-run captura numeros de telefono alucinados y archivos invalidos sin consumir un token de rate limit.
+
 ### NO Ejecute Multiples Instancias Simultaneamente
 
 ```bash
 # MAL — envios en paralelo
 xargs -P 4 -I {} gowa send text --to {} "Hola" --accept-risk < phones.txt
 
-# BIEN — secuencial con delay
+# BIEN — use --to-file para lote (delays integrados)
+gowa send text --to-file phones.txt "Hola" --accept-risk --json
+
+# O — secuencial con delay
 while read -r telefono; do
   gowa send text --to "$telefono" "Hola" --accept-risk --json
   sleep 25
@@ -1948,6 +2208,15 @@ done < phones.txt
 1. Use formato E.164 sin signo `+`: `5511999999999` (codigo de pais + numero)
 2. O use JID completo: `5511999999999@s.whatsapp.net`
 3. Sin guiones, espacios o parentesis
+
+### Timeout de Solicitud (Conexion Lenta)
+
+**Sintoma:** El comando se cuelga o retorna error de timeout en redes lentas.
+
+**Solucion:**
+1. Aumente el timeout: `gowa send text --to "$PHONE" "Hola" --accept-risk --timeout 60s`
+2. O defina globalmente: `export GOWA_TIMEOUT=60s`
+3. Formatos validos: `10s`, `1m`, `2m30s`. Predeterminado es `30s`.
 
 ### Archivo de Estado Bloqueado
 

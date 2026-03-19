@@ -65,6 +65,43 @@ gowa send image --to 5511999999999 --file photo.jpg --caption "Check this out"
 gowa send file --to 5511999999999 --file report.pdf
 ```
 
+### Dry Run (Preview Without Sending)
+
+```bash
+# Preview what would be sent without actually sending
+gowa send text --to 5511999999999 "Hello" --dry-run
+gowa send image --to 5511999999999 --file photo.jpg --dry-run
+
+# Combine with --json to inspect the request payload
+gowa send text --to 5511999999999 "Hello" --dry-run --json
+```
+
+### Batch Sending with --to-file
+
+```bash
+# Send same message to all phones listed in a file (one per line, 2s delay)
+gowa send text --to-file contacts.txt "Hello from batch"
+
+# Combine with --dry-run to validate the file first
+gowa send text --to-file contacts.txt "Hello" --dry-run
+
+# contacts.txt format (one phone per line, E.164):
+# 5511999999991
+# 5511999999992
+# 5511999999993
+```
+
+### Timeout for Slow Connections
+
+```bash
+# Increase timeout for slow or remote servers
+gowa send text --to 5511999999999 "Hello" --timeout 60s
+
+# Or via environment variable
+export GOWA_TIMEOUT=60s
+gowa send text --to 5511999999999 "Hello"
+```
+
 ### Chat History
 
 ```bash
@@ -159,6 +196,25 @@ Always check exit codes in scripts:
 | 5 | Server error | Check if GOWA server is running |
 | 6 | Rate limited | Wait and retry (see below) |
 
+### JSON Error Parsing from stderr
+
+When `--json` is active, errors are emitted as structured JSON on stderr:
+
+```bash
+# Capture structured error from stderr
+ERROR=$(gowa send text --to "bad-phone" "Hello" --json 2>&1 1>/dev/null)
+echo "$ERROR" | jq '.type'       # e.g. "usage_error"
+echo "$ERROR" | jq '.recovery'   # e.g. "Use E.164 format: 5511999999999"
+
+# In scripts, capture both stdout and stderr separately
+RESULT=$(gowa send text --to "$PHONE" "$MSG" --json 2>/tmp/gowa-err.json)
+if [ $? -ne 0 ]; then
+  ERROR_TYPE=$(jq -r '.type' /tmp/gowa-err.json)
+  RECOVERY=$(jq -r '.recovery' /tmp/gowa-err.json)
+  echo "Error ($ERROR_TYPE): $RECOVERY"
+fi
+```
+
 ### Error Handling in Scripts
 
 ```bash
@@ -222,6 +278,13 @@ while IFS=, read -r phone message; do
 done < contacts.csv
 ```
 
+### Batch Sending with --to-file (Recommended)
+
+```bash
+# Simpler alternative using built-in --to-file (handles delay automatically)
+gowa send text --to-file contacts.txt "Hello from batch" --json > results.jsonl 2> errors.jsonl
+```
+
 ## Pipe Patterns
 
 ```bash
@@ -248,6 +311,8 @@ echo "Build #${BUILD_ID} completed" | gowa send text --to 5511999999999
 
 ```bash
 # In GitHub Actions / Jenkins / etc.
+# Use GOWA_RISK_ACCEPTED to skip interactive risk prompt in CI
+export GOWA_RISK_ACCEPTED=true
 gowa send text --to "$NOTIFY_PHONE" \
   "Deploy completed: $APP_NAME v$VERSION to $ENVIRONMENT"
 ```
@@ -291,6 +356,9 @@ done
 | --api-url | Override GOWA server URL |
 | --no-color | Disable colored output |
 | --accept-risk | Acknowledge unofficial API risks |
+| --timeout | HTTP request timeout (default 30s) |
+| --dry-run | Preview send commands without sending |
+| --to-file | Batch send to phones listed in a file |
 
 ## Environment Variables
 
@@ -301,4 +369,6 @@ export GOWA_API_URL=http://gowa-server:3000
 export GOWA_USERNAME=admin
 export GOWA_PASSWORD=secret
 export GOWA_DEVICE_ID=628xxx@s.whatsapp.net
+export GOWA_RISK_ACCEPTED=true    # Skip risk prompt (for CI/CD)
+export GOWA_TIMEOUT=60s           # Custom HTTP timeout
 ```

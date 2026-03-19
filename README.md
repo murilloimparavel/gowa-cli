@@ -63,7 +63,7 @@ go install github.com/murilloimparavel/gowa-cli@latest
 gowa auth login
 
 # Non-interactive (for scripts / agents)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Set your default device
 gowa device list
@@ -79,7 +79,7 @@ gowa device use 628xxx@s.whatsapp.net
 gowa auth login
 
 # Login (non-interactive)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Check current status
 gowa auth status
@@ -124,6 +124,13 @@ gowa send image --to 5511999999999 --file photo.jpg --caption "Look at this!" --
 
 # Send file/document
 gowa send file --to 5511999999999 --file report.pdf --accept-risk
+
+# Dry-run: validate and preview without actually sending
+gowa send text --to 5511999999999 "Hello" --dry-run
+
+# Batch send using a recipients file (one phone per line)
+gowa send text --to-file recipients.txt "Hello everyone"
+gowa send image --to-file recipients.txt --file photo.jpg
 ```
 
 > **Note:** The first time you use `--accept-risk`, it persists to config. Subsequent sends no longer require the flag.
@@ -201,6 +208,12 @@ $ gowa device list --json
 ]
 ```
 
+When `--json` is active, errors are also output as structured JSON on **stderr**:
+
+```json
+{"error":true,"type":"auth_error","code":3,"message":"authentication failed","recovery":"Run gowa auth login"}
+```
+
 #### Quiet (`--quiet`)
 
 Outputs only the primary field value -- ideal for scripting:
@@ -212,6 +225,10 @@ dev
 # Use in subshells
 DEVICE_ID=$(gowa device list --quiet | head -1)
 ```
+
+#### Field Filtering (`--fields`)
+
+Use `FilterFields` in the output layer to select specific fields from JSON output, reducing payload for agents that only need certain values.
 
 ### Safety Layer
 
@@ -296,6 +313,20 @@ All config keys can be overridden via environment variables with the `GOWA_` pre
 | `GOWA_PASSWORD` | `password` | Basic auth password |
 | `GOWA_DEVICE_ID` | `device_id` | Default device JID |
 | `GOWA_OUTPUT` | `output` | Default output format |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | Skip risk warning for send (`true`/`false`) |
+| `GOWA_TIMEOUT` | `timeout` | HTTP request timeout (e.g., `30s`, `1m`) |
+
+#### Global flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--json` | `false` | Output in JSON format |
+| `--quiet` | `false` | Minimal output (bare values) |
+| `--device` | — | Device JID override |
+| `--api-url` | — | GOWA server URL override |
+| `--timeout` | `30s` | HTTP request timeout (e.g., `10s`, `1m`) |
+| `--accept-risk` | `false` | Accept risks of using unofficial WhatsApp API |
+| `--no-color` | `false` | Disable colored output |
 
 #### CLI flag overrides
 
@@ -511,7 +542,7 @@ go install github.com/murilloimparavel/gowa-cli@latest
 gowa auth login
 
 # Nao-interativo (para scripts / agentes)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Defina seu dispositivo padrao
 gowa device list
@@ -527,7 +558,7 @@ gowa device use 628xxx@s.whatsapp.net
 gowa auth login
 
 # Login (nao-interativo)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Verificar status atual
 gowa auth status
@@ -572,6 +603,13 @@ gowa send image --to 5511999999999 --file foto.jpg --caption "Veja isso!" --acce
 
 # Enviar arquivo/documento
 gowa send file --to 5511999999999 --file relatorio.pdf --accept-risk
+
+# Dry-run: validar e visualizar sem enviar de fato
+gowa send text --to 5511999999999 "Ola" --dry-run
+
+# Envio em lote usando arquivo de destinatarios (um telefone por linha)
+gowa send text --to-file destinatarios.txt "Ola a todos"
+gowa send image --to-file destinatarios.txt --file foto.jpg
 ```
 
 > **Nota:** Na primeira vez que usar `--accept-risk`, a aceitacao e salva no config. Envios subsequentes nao precisam mais da flag.
@@ -648,6 +686,12 @@ $ gowa device list --json
 ]
 ```
 
+Quando `--json` esta ativo, erros tambem sao emitidos como JSON estruturado no **stderr**:
+
+```json
+{"error":true,"type":"auth_error","code":3,"message":"autenticacao falhou","recovery":"Execute gowa auth login"}
+```
+
 #### Quiet (`--quiet`)
 
 Retorna apenas o valor do campo primario -- ideal para scripts:
@@ -659,6 +703,10 @@ dev
 # Use em subshells
 DEVICE_ID=$(gowa device list --quiet | head -1)
 ```
+
+#### Filtragem de Campos (`--fields`)
+
+Use `FilterFields` na camada de saida para selecionar campos especificos do JSON, reduzindo o payload para agentes que precisam apenas de certos valores.
 
 ### Camada de Seguranca
 
@@ -743,6 +791,20 @@ Todas as chaves de config podem ser sobrescritas via variaveis de ambiente com p
 | `GOWA_PASSWORD` | `password` | Senha Basic auth |
 | `GOWA_DEVICE_ID` | `device_id` | JID do dispositivo padrao |
 | `GOWA_OUTPUT` | `output` | Formato de saida padrao |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | Pular aviso de risco para send (`true`/`false`) |
+| `GOWA_TIMEOUT` | `timeout` | Timeout de requisicao HTTP (ex: `30s`, `1m`) |
+
+#### Flags globais
+
+| Flag | Padrao | Descricao |
+|------|--------|-----------|
+| `--json` | `false` | Saida em formato JSON |
+| `--quiet` | `false` | Saida minima (valores puros) |
+| `--device` | — | Override do JID do dispositivo |
+| `--api-url` | — | Override da URL do servidor GOWA |
+| `--timeout` | `30s` | Timeout de requisicao HTTP (ex: `10s`, `1m`) |
+| `--accept-risk` | `false` | Aceitar riscos de usar a API nao-oficial do WhatsApp |
+| `--no-color` | `false` | Desativar saida colorida |
 
 #### Sobrescrita via flags
 
@@ -958,7 +1020,7 @@ go install github.com/murilloimparavel/gowa-cli@latest
 gowa auth login
 
 # No interactivo (para scripts / agentes)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Establece tu dispositivo predeterminado
 gowa device list
@@ -974,7 +1036,7 @@ gowa device use 628xxx@s.whatsapp.net
 gowa auth login
 
 # Login (no interactivo)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+gowa auth login --api-url http://localhost:3000 --username admin --password secret
 
 # Verificar status actual
 gowa auth status
@@ -1019,6 +1081,13 @@ gowa send image --to 5511999999999 --file foto.jpg --caption "Mira esto!" --acce
 
 # Enviar archivo/documento
 gowa send file --to 5511999999999 --file reporte.pdf --accept-risk
+
+# Dry-run: validar y previsualizar sin enviar realmente
+gowa send text --to 5511999999999 "Hola" --dry-run
+
+# Envio por lotes usando archivo de destinatarios (un telefono por linea)
+gowa send text --to-file destinatarios.txt "Hola a todos"
+gowa send image --to-file destinatarios.txt --file foto.jpg
 ```
 
 > **Nota:** La primera vez que uses `--accept-risk`, la aceptacion se guarda en el config. Envios posteriores no necesitan la flag.
@@ -1095,6 +1164,12 @@ $ gowa device list --json
 ]
 ```
 
+Cuando `--json` esta activo, los errores tambien se emiten como JSON estructurado en **stderr**:
+
+```json
+{"error":true,"type":"auth_error","code":3,"message":"autenticacion fallo","recovery":"Ejecuta gowa auth login"}
+```
+
 #### Quiet (`--quiet`)
 
 Retorna solo el valor del campo primario -- ideal para scripts:
@@ -1106,6 +1181,10 @@ dev
 # Usa en subshells
 DEVICE_ID=$(gowa device list --quiet | head -1)
 ```
+
+#### Filtrado de Campos (`--fields`)
+
+Usa `FilterFields` en la capa de salida para seleccionar campos especificos del JSON, reduciendo el payload para agentes que solo necesitan ciertos valores.
 
 ### Capa de Seguridad
 
@@ -1190,6 +1269,20 @@ Todas las claves de config pueden sobreescribirse via variables de entorno con p
 | `GOWA_PASSWORD` | `password` | Contrasena Basic auth |
 | `GOWA_DEVICE_ID` | `device_id` | JID del dispositivo predeterminado |
 | `GOWA_OUTPUT` | `output` | Formato de salida predeterminado |
+| `GOWA_RISK_ACCEPTED` | `risk_accepted` | Omitir aviso de riesgo para send (`true`/`false`) |
+| `GOWA_TIMEOUT` | `timeout` | Timeout de peticion HTTP (ej: `30s`, `1m`) |
+
+#### Flags globales
+
+| Flag | Predeterminado | Descripcion |
+|------|----------------|-------------|
+| `--json` | `false` | Salida en formato JSON |
+| `--quiet` | `false` | Salida minima (valores puros) |
+| `--device` | — | Override del JID del dispositivo |
+| `--api-url` | — | Override de la URL del servidor GOWA |
+| `--timeout` | `30s` | Timeout de peticion HTTP (ej: `10s`, `1m`) |
+| `--accept-risk` | `false` | Aceptar riesgos de usar la API no oficial de WhatsApp |
+| `--no-color` | `false` | Desactivar salida con color |
 
 #### Sobreescritura via flags
 

@@ -7,6 +7,25 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-03-19
+
+### Added
+- `--dry-run` flag for all send commands (preview without sending)
+- `--to-file` flag for batch sending (one phone per line, 2s delay)
+- `--timeout` global flag for configurable HTTP timeout (default 30s)
+- `GOWA_RISK_ACCEPTED` environment variable support
+- `GOWA_TIMEOUT` environment variable support
+- Structured JSON error output on stderr when `--json` is active
+- `FilterFields()` API for output field filtering
+- `gowa.tools.json` machine-readable skill manifest for AI agent discovery
+- Missing source files: main.go, auth module, formatter, JSON output, device/chat services
+
+### Changed
+- Renamed `--url` to `--api-url` in `auth login` (old flag deprecated but still works)
+- "No results found" message now prints to stderr instead of stdout
+- JSON formatter outputs `[]` for empty results instead of `null`
+- Module path migrated from `github.com/synkra/gowa-cli` to `github.com/murilloimparavel/gowa-cli`
+
 ## [0.2.0] - 2026-03-19
 
 ### Added
@@ -42,6 +61,7 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Output formatters: JSON, table, quiet
 - Colored terminal output with `--no-color` option
 
-[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/murilloimparavel/gowa-cli/releases/tag/v0.1.0
