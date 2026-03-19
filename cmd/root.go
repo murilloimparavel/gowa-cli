@@ -1,0 +1,111 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+	"github.com/synkra/gowa-cli/internal/auth"
+	"github.com/synkra/gowa-cli/internal/client"
+	"github.com/synkra/gowa-cli/internal/config"
+	"github.com/synkra/gowa-cli/internal/output"
+)
+
+var (
+	cliVersion = "dev"
+	cliCommit  = "none"
+	cliDate    = "unknown"
+)
+
+type RunContext struct {
+	Config    *config.Config
+	Auth      *auth.Auth
+	Client    *client.Client
+	Formatter output.Formatter
+}
+
+var runCtx = &RunContext{}
+
+var rootCmd = &cobra.Command{
+	Use:   "gowa",
+	Short: "WhatsApp CLI powered by GOWA REST API",
+	Long: `gowa is a command-line interface for WhatsApp, powered by the GOWA REST API.
+It provides agent-friendly commands for sending messages, managing devices,
+groups, and more.
+
+Get started:
+  gowa auth login --url http://localhost:3000 --username admin --password secret
+  gowa device list
+  gowa send text --to 5511999999999 "Hello from CLI"`,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Name() == "help" {
+			return nil
+		}
+
+		if cmd.Name() == "version" {
+			jsonFlag, _ := cmd.Flags().GetBool("json")
+			quietFlag, _ := cmd.Flags().GetBool("quiet")
+			format := output.AutoDetect(jsonFlag, quietFlag)
+			runCtx.Formatter = output.New(format, os.Stdout)
+			return nil
+		}
+
+		cfg, err := config.New()
+		if err != nil {
+			return err
+		}
+
+		if u, _ := cmd.Flags().GetString("api-url"); u != "" {
+			cfg.Set("api_url", u)
+		}
+		if d, _ := cmd.Flags().GetString("device"); d != "" {
+			cfg.Set("device_id", d)
+		}
+
+		a := auth.New(cfg)
+		c := client.New(cfg, a)
+
+		jsonFlag, _ := cmd.Flags().GetBool("json")
+		quietFlag, _ := cmd.Flags().GetBool("quiet")
+		format := output.AutoDetect(jsonFlag, quietFlag)
+		f := output.New(format, os.Stdout)
+
+		runCtx.Config = cfg
+		runCtx.Auth = a
+		runCtx.Client = c
+		runCtx.Formatter = f
+
+		return nil
+	},
+}
+
+func SetVersion(version, commit, date string) {
+	cliVersion = version
+	cliCommit = commit
+	cliDate = date
+}
+
+func Execute() int {
+	if err := rootCmd.Execute(); err != nil {
+		var cliErr *client.CLIError
+		if errors.As(err, &cliErr) {
+			fmt.Fprintln(os.Stderr, cliErr.Error())
+			return cliErr.ExitCode()
+		}
+		fmt.Fprintln(os.Stderr, "Error: "+err.Error())
+		return 1
+	}
+	return 0
+}
+
+func init() {
+	rootCmd.PersistentFlags().Bool("json", false, "Output in JSON format")
+	rootCmd.PersistentFlags().Bool("quiet", false, "Minimal output (bare values)")
+	rootCmd.PersistentFlags().String("device", "", "Device JID override")
+	rootCmd.PersistentFlags().String("api-url", "", "GOWA server URL override")
+	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
+	rootCmd.PersistentFlags().Bool("accept-risk", false, "Accept risks of using unofficial WhatsApp API")
+}
