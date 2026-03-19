@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/synkra/gowa-cli/internal/auth"
-	"github.com/synkra/gowa-cli/internal/config"
+	"github.com/murilloimparavel/gowa-cli/internal/auth"
+	"github.com/murilloimparavel/gowa-cli/internal/config"
 )
 
 // newTestClient creates a Client pointing at the given test server URL.

@@ -4,7 +4,7 @@
 
 GOWA CLI (`gowa`) is a Go CLI for WhatsApp built on the GOWA REST API. It uses cobra for commands, viper for config, and has a safety layer that rate-limits messages to prevent WhatsApp account bans.
 
-Module: `github.com/synkra/gowa-cli` | Go 1.24+ | Config: `~/.config/gowa/config.yaml`
+Module: `github.com/murilloimparavel/gowa-cli` | Go 1.24+ | Config: `~/.config/gowa/config.yaml`
 
 ## Architecture
 

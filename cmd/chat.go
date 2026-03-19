@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/output"
-	"github.com/synkra/gowa-cli/internal/safety"
-	"github.com/synkra/gowa-cli/internal/service"
+	"github.com/murilloimparavel/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
+	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 var chatCmd = &cobra.Command{
