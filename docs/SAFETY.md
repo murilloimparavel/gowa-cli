@@ -318,7 +318,7 @@ type CLIError struct {
 | **5** | `server_error` | Server unreachable or error | Connection refused, HTTP 5xx |
 | **6** | `rate_limit` | Rate limit exceeded | Local limiter or server HTTP 429 |
 
-### Structured Error Output
+#### Structured Error Output
 
 ```
 Rate limit exceeded: 3 messages sent in last minute. Wait 42 seconds before sending again.
@@ -326,6 +326,16 @@ Rate limit exceeded: 3 messages sent in last minute. Wait 42 seconds before send
 ```
 
 The `Hint:` line provides actionable recovery guidance. AI agents can parse the exit code programmatically.
+
+### JSON Error Output
+
+When the `--json` flag is set, errors are written to **stderr** as structured JSON instead of plain text:
+
+```json
+{"error":true,"type":"rate_limit","code":6,"message":"Rate limit exceeded: 3 messages sent in last minute. Wait 42 seconds before sending again.","recovery":"This limit protects your WhatsApp account from being banned"}
+```
+
+Fields: `error` (always `true`), `type`, `code` (exit code), `message`, and optionally `recovery`. This allows AI agents and scripts to parse errors programmatically without relying on string matching.
 
 ---
 
@@ -371,6 +381,39 @@ resp.Body.Close()  // Close immediately, not deferred
 
 ---
 
+## Dry-Run Mode
+
+The `--dry-run` flag allows previewing a send operation without actually sending the message. All validations (phone number, file path, file extension, risk acknowledgment) are executed, but no HTTP request is made and no rate limit token is consumed.
+
+### Usage
+
+```bash
+# Preview a text message
+gowa send text --to 5511999999999 "Hello" --dry-run --json
+
+# Preview a batch send
+gowa send text --to-file recipients.txt "Hello everyone" --dry-run --json
+
+# Preview an image send
+gowa send image --to 5511999999999 --file photo.jpg --dry-run --json
+```
+
+### Dry-Run Output
+
+```json
+{"command":"send text","dry_run":true,"message":"Hello","to":"5511999999999","validations_passed":true,"would_send":true}
+```
+
+The output includes `dry_run: true` and `would_send: true` to confirm that all validations passed. For batch operations, one entry per recipient is returned.
+
+### Why This Matters for Safety
+
+- **AI agents** should always dry-run before sending to verify parameters are correct
+- **No side effects:** no message sent, no rate limit consumed, no audit log entry
+- **Catches errors early:** invalid phone numbers, missing files, unsupported extensions are caught without wasting a rate limit token
+
+---
+
 ## For AI Agents
 
 The safety layer is specifically designed to protect against common AI agent failure modes.
@@ -386,6 +429,7 @@ The safety layer is specifically designed to protect against common AI agent fai
 | **Missing risk acknowledgment** | Risk gate (`--accept-risk`) | Exit code 2, cannot proceed |
 | **Concurrent send from multiple threads** | File locking (flock) | Serialized, safe counting |
 | **Ignoring errors and retrying send** | No retry on POST /send | Single attempt only |
+| **Sending without verification** | `--dry-run` flag | Preview before committing |
 
 ### Recommended Agent Integration Pattern
 
@@ -393,16 +437,23 @@ The safety layer is specifically designed to protect against common AI agent fai
 # 1. Accept risk once during setup
 gowa send text --to 5511999999999 "test" --accept-risk
 
-# 2. Check exit codes in scripts
-gowa send text --to "$PHONE" "$MESSAGE"
-EXIT_CODE=$?
+# 2. Always dry-run first, then send
+gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json
+fi
 
+# 3. Check exit codes
+EXIT_CODE=$?
 case $EXIT_CODE in
   0) echo "Sent successfully" ;;
   2) echo "Risk not accepted or bad input" ;;
   6) echo "Rate limited -- DO NOT RETRY IMMEDIATELY" ;;
   *) echo "Error: $EXIT_CODE" ;;
 esac
+
+# 4. For batch sending, use --to-file (built-in 2s delay between messages)
+gowa send text --to-file recipients.txt "Hello everyone" --accept-risk --json
 ```
 
 ### What Agents MUST NOT Do
@@ -410,6 +461,7 @@ esac
 1. **Do not retry on exit code 6.** The rate limiter protects the WhatsApp account. Wait for the duration specified in the error message.
 2. **Do not bypass the rate limiter** by deleting or modifying `state.json`. The limits exist for account safety.
 3. **Do not run multiple concurrent send processes.** File locking handles concurrency safely, but rapid parallel sends will quickly exhaust the per-minute limit.
+4. **Do not send without `--dry-run` first.** Always preview the operation to catch validation errors before consuming a rate limit token.
 
 ---
 
@@ -436,6 +488,8 @@ All config values can be overridden with `GOWA_` prefixed environment variables:
 | `GOWA_PASSWORD` | (empty) | API basic auth password |
 | `GOWA_DEVICE_ID` | (empty) | WhatsApp device identifier |
 | `GOWA_OUTPUT` | `table` | Output format (`table`, `json`) |
+| `GOWA_RISK_ACCEPTED` | `false` | Skip risk warning for send operations (set to `true` for CI/CD) |
+| `GOWA_TIMEOUT` | `30s` | HTTP request timeout (Go duration format: `10s`, `1m`, `2m30s`) |
 
 ### Rate Limit Defaults
 
@@ -854,6 +908,16 @@ type CLIError struct {
 | **5** | `server_error` | Servidor inacessivel | Conexao recusada, HTTP 5xx |
 | **6** | `rate_limit` | Rate limit excedido | Limiter local ou HTTP 429 |
 
+### Saida de Erro em JSON
+
+Quando a flag `--json` esta ativa, erros sao escritos no **stderr** como JSON estruturado em vez de texto simples:
+
+```json
+{"error":true,"type":"rate_limit","code":6,"message":"Rate limit exceeded: 3 messages sent in last minute...","recovery":"This limit protects your WhatsApp account from being banned"}
+```
+
+Campos: `error` (sempre `true`), `type`, `code` (codigo de saida), `message`, e opcionalmente `recovery`. Isso permite que agentes IA e scripts parseiem erros programaticamente sem depender de correspondencia de strings.
+
 ---
 
 ## Seguranca do Cliente HTTP
@@ -865,6 +929,39 @@ Operacoes de envio (`POST /send/*`) **nao tem retry** para prevenir mensagens du
 ### Ponto de Integracao do Rate Limit
 
 O check de rate limit acontece dentro de `Client.do()`, **antes** da requisicao HTTP. O timestamp e gravado atomicamente junto com o check.
+
+---
+
+## Modo Dry-Run
+
+A flag `--dry-run` permite visualizar uma operacao de envio sem enviar a mensagem. Todas as validacoes (numero de telefone, caminho de arquivo, extensao, reconhecimento de risco) sao executadas, mas nenhuma requisicao HTTP e feita e nenhum token de rate limit e consumido.
+
+### Uso
+
+```bash
+# Visualizar envio de texto
+gowa send text --to 5511999999999 "Ola" --dry-run --json
+
+# Visualizar envio em lote
+gowa send text --to-file destinatarios.txt "Ola a todos" --dry-run --json
+
+# Visualizar envio de imagem
+gowa send image --to 5511999999999 --file foto.jpg --dry-run --json
+```
+
+### Saida do Dry-Run
+
+```json
+{"command":"send text","dry_run":true,"message":"Ola","to":"5511999999999","validations_passed":true,"would_send":true}
+```
+
+A saida inclui `dry_run: true` e `would_send: true` para confirmar que todas as validacoes passaram. Para operacoes em lote, uma entrada por destinatario e retornada.
+
+### Por Que Isso Importa para Seguranca
+
+- **Agentes IA** devem sempre fazer dry-run antes de enviar para verificar que os parametros estao corretos
+- **Sem efeitos colaterais:** nenhuma mensagem enviada, nenhum rate limit consumido, nenhuma entrada no log de auditoria
+- **Detecta erros cedo:** numeros invalidos, arquivos ausentes, extensoes nao suportadas sao capturados sem desperdicar um token de rate limit
 
 ---
 
@@ -881,12 +978,39 @@ O check de rate limit acontece dentro de `Client.do()`, **antes** da requisicao 
 | **Falta de reconhecimento de risco** | Gate de risco (`--accept-risk`) | Codigo de saida 2 |
 | **Envio concorrente multi-thread** | File locking (flock) | Contagem serializada e segura |
 | **Ignorar erros e re-enviar** | Sem retry em POST /send | Tentativa unica |
+| **Enviar sem verificacao** | Flag `--dry-run` | Visualizar antes de confirmar |
+
+### Padrao Recomendado de Integracao com Agentes
+
+```bash
+# 1. Aceitar risco uma vez durante setup
+gowa send text --to 5511999999999 "test" --accept-risk
+
+# 2. Sempre fazer dry-run primeiro, depois enviar
+gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json
+fi
+
+# 3. Verificar codigos de saida
+EXIT_CODE=$?
+case $EXIT_CODE in
+  0) echo "Enviado com sucesso" ;;
+  2) echo "Risco nao aceito ou entrada invalida" ;;
+  6) echo "Rate limited -- NAO TENTE NOVAMENTE IMEDIATAMENTE" ;;
+  *) echo "Erro: $EXIT_CODE" ;;
+esac
+
+# 4. Para envio em lote, use --to-file (delay integrado de 2s entre mensagens)
+gowa send text --to-file destinatarios.txt "Ola a todos" --accept-risk --json
+```
 
 ### O Que Agentes NAO Devem Fazer
 
 1. **Nao faca retry no codigo de saida 6.** O rate limiter protege a conta do WhatsApp.
 2. **Nao contorne o rate limiter** deletando ou modificando `state.json`.
 3. **Nao execute multiplos processos de envio concorrentes.** O file locking lida com concorrencia, mas envios paralelos rapidos esgotam o limite por minuto rapidamente.
+4. **Nao envie sem `--dry-run` primeiro.** Sempre visualize a operacao para detectar erros de validacao antes de consumir um token de rate limit.
 
 ---
 
@@ -911,6 +1035,8 @@ Todos os valores de config podem ser sobrescritos com variaveis prefixadas com `
 | `GOWA_PASSWORD` | (vazio) | Senha de autenticacao basica |
 | `GOWA_DEVICE_ID` | (vazio) | Identificador do dispositivo WhatsApp |
 | `GOWA_OUTPUT` | `table` | Formato de saida (`table`, `json`) |
+| `GOWA_RISK_ACCEPTED` | `false` | Pular aviso de risco para operacoes de envio (defina como `true` para CI/CD) |
+| `GOWA_TIMEOUT` | `30s` | Timeout de requisicao HTTP (formato Go duration: `10s`, `1m`, `2m30s`) |
 
 ### Limites de Rate Padrao
 
@@ -1243,6 +1369,16 @@ type CLIError struct {
 | **5** | `server_error` | Servidor inaccesible | Conexion rechazada, HTTP 5xx |
 | **6** | `rate_limit` | Rate limit excedido | Limiter local o HTTP 429 |
 
+### Salida de Error en JSON
+
+Cuando el flag `--json` esta activo, los errores se escriben en **stderr** como JSON estructurado en lugar de texto plano:
+
+```json
+{"error":true,"type":"rate_limit","code":6,"message":"Rate limit exceeded: 3 messages sent in last minute...","recovery":"This limit protects your WhatsApp account from being banned"}
+```
+
+Campos: `error` (siempre `true`), `type`, `code` (codigo de salida), `message`, y opcionalmente `recovery`. Esto permite que agentes IA y scripts parseen errores programaticamente sin depender de coincidencia de strings.
+
 ---
 
 ## Seguridad del Cliente HTTP
@@ -1254,6 +1390,39 @@ Las operaciones de envio (`POST /send/*`) **no se reintentan** para prevenir men
 ### Punto de Integracion del Rate Limit
 
 La verificacion de rate limit ocurre dentro de `Client.do()`, **antes** de la solicitud HTTP. El timestamp se graba atomicamente junto con la verificacion.
+
+---
+
+## Modo Dry-Run
+
+El flag `--dry-run` permite previsualizar una operacion de envio sin enviar el mensaje. Todas las validaciones (numero de telefono, ruta de archivo, extension, reconocimiento de riesgo) se ejecutan, pero no se hace ninguna solicitud HTTP y no se consume ningun token de rate limit.
+
+### Uso
+
+```bash
+# Previsualizar envio de texto
+gowa send text --to 5511999999999 "Hola" --dry-run --json
+
+# Previsualizar envio en lote
+gowa send text --to-file destinatarios.txt "Hola a todos" --dry-run --json
+
+# Previsualizar envio de imagen
+gowa send image --to 5511999999999 --file foto.jpg --dry-run --json
+```
+
+### Salida del Dry-Run
+
+```json
+{"command":"send text","dry_run":true,"message":"Hola","to":"5511999999999","validations_passed":true,"would_send":true}
+```
+
+La salida incluye `dry_run: true` y `would_send: true` para confirmar que todas las validaciones pasaron. Para operaciones en lote, se retorna una entrada por destinatario.
+
+### Por Que Esto Importa para la Seguridad
+
+- **Los agentes IA** deben siempre hacer dry-run antes de enviar para verificar que los parametros son correctos
+- **Sin efectos secundarios:** ningun mensaje enviado, ningun rate limit consumido, ninguna entrada en el log de auditoria
+- **Detecta errores temprano:** numeros invalidos, archivos faltantes, extensiones no soportadas se capturan sin desperdiciar un token de rate limit
 
 ---
 
@@ -1270,12 +1439,14 @@ La verificacion de rate limit ocurre dentro de `Client.do()`, **antes** de la so
 | **Falta de reconocimiento de riesgo** | Gate de riesgo (`--accept-risk`) | Codigo de salida 2 |
 | **Envio concurrente multi-hilo** | File locking (flock) | Conteo serializado y seguro |
 | **Ignorar errores y re-enviar** | Sin retry en POST /send | Intento unico |
+| **Enviar sin verificacion** | Flag `--dry-run` | Previsualizar antes de confirmar |
 
 ### Lo Que Los Agentes NO Deben Hacer
 
 1. **No reintentar en codigo de salida 6.** El rate limiter protege la cuenta de WhatsApp.
 2. **No eludir el rate limiter** eliminando o modificando `state.json`.
 3. **No ejecutar multiples procesos de envio concurrentes.** El file locking maneja la concurrencia, pero envios paralelos rapidos agotan el limite por minuto rapidamente.
+4. **No enviar sin `--dry-run` primero.** Siempre previsualice la operacion para detectar errores de validacion antes de consumir un token de rate limit.
 
 ### Patron de Integracion Recomendado
 
@@ -1283,16 +1454,23 @@ La verificacion de rate limit ocurre dentro de `Client.do()`, **antes** de la so
 # 1. Aceptar riesgo una vez durante setup
 gowa send text --to 5511999999999 "test" --accept-risk
 
-# 2. Verificar codigos de salida en scripts
-gowa send text --to "$PHONE" "$MESSAGE"
-EXIT_CODE=$?
+# 2. Siempre hacer dry-run primero, luego enviar
+gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json --dry-run
+if [ $? -eq 0 ]; then
+  gowa send text --to "$PHONE" "$MESSAGE" --accept-risk --json
+fi
 
+# 3. Verificar codigos de salida
+EXIT_CODE=$?
 case $EXIT_CODE in
   0) echo "Enviado exitosamente" ;;
   2) echo "Riesgo no aceptado o entrada invalida" ;;
   6) echo "Rate limited -- NO REINTENTAR INMEDIATAMENTE" ;;
   *) echo "Error: $EXIT_CODE" ;;
 esac
+
+# 4. Para envio en lote, use --to-file (delay integrado de 2s entre mensajes)
+gowa send text --to-file destinatarios.txt "Hola a todos" --accept-risk --json
 ```
 
 ---
@@ -1318,6 +1496,8 @@ Todos los valores de config pueden ser sobreescritos con variables prefijadas co
 | `GOWA_PASSWORD` | (vacio) | Contrasena de autenticacion basica |
 | `GOWA_DEVICE_ID` | (vacio) | Identificador del dispositivo WhatsApp |
 | `GOWA_OUTPUT` | `table` | Formato de salida (`table`, `json`) |
+| `GOWA_RISK_ACCEPTED` | `false` | Omitir advertencia de riesgo para operaciones de envio (defina como `true` para CI/CD) |
+| `GOWA_TIMEOUT` | `30s` | Timeout de solicitud HTTP (formato Go duration: `10s`, `1m`, `2m30s`) |
 
 ### Limites de Rate Predeterminados
 

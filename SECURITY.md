@@ -10,6 +10,7 @@
 
 | Version | Supported |
 |---------|-----------|
+| 0.3.x   | Yes       |
 | 0.2.x   | Yes       |
 | < 0.2   | No        |
 
@@ -17,7 +18,7 @@
 
 **Do NOT open a public GitHub issue for security vulnerabilities.**
 
-Please report security issues via email: **murilloimparavel@gmail.com**
+Please report security issues via email: **114107747+murilloimparavel@users.noreply.github.com**
 
 Include:
 - Description of the vulnerability
@@ -60,6 +61,7 @@ We follow responsible disclosure. We ask that you:
 
 | Versao | Suportada |
 |--------|-----------|
+| 0.3.x  | Sim       |
 | 0.2.x  | Sim       |
 | < 0.2  | Nao       |
 
@@ -67,7 +69,7 @@ We follow responsible disclosure. We ask that you:
 
 **NAO abra uma issue publica no GitHub para vulnerabilidades de seguranca.**
 
-Reporte por email: **murilloimparavel@gmail.com**
+Reporte por email: **114107747+murilloimparavel@users.noreply.github.com**
 
 Inclua:
 - Descricao da vulnerabilidade
@@ -103,6 +105,7 @@ Inclua:
 
 | Version | Soportada |
 |---------|-----------|
+| 0.3.x   | Si        |
 | 0.2.x   | Si        |
 | < 0.2   | No        |
 
@@ -110,7 +113,7 @@ Inclua:
 
 **NO abra un issue publico en GitHub para vulnerabilidades de seguridad.**
 
-Reporte por email: **murilloimparavel@gmail.com**
+Reporte por email: **114107747+murilloimparavel@users.noreply.github.com**
 
 Incluya:
 - Descripcion de la vulnerabilidad
