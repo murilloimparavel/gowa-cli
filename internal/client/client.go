@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/synkra/gowa-cli/internal/auth"
-	"github.com/synkra/gowa-cli/internal/config"
-	"github.com/synkra/gowa-cli/internal/safety"
+	"github.com/murilloimparavel/gowa-cli/internal/auth"
+	"github.com/murilloimparavel/gowa-cli/internal/config"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
 
 type APIResponse struct {
@@ -33,10 +33,13 @@ type Client struct {
 	statePath string
 }
 
-func New(cfg *config.Config, a *auth.Auth) *Client {
+func New(cfg *config.Config, a *auth.Auth, timeout time.Duration) *Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
 	return &Client{
 		http: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: timeout,
 		},
 		baseURL:   strings.TrimRight(cfg.APIUrl(), "/"),
 		auth:      a,
