@@ -1,0 +1,151 @@
+package output
+
+import (
+	"encoding/json"
+	"io"
+)
+
+// Formatter is the interface that all output formatters must implement.
+type Formatter interface {
+	// Format renders a slice of data as a table/list using the given columns.
+	Format(data interface{}, columns []Column) error
+	// FormatSingle renders a single object.
+	FormatSingle(data interface{}) error
+}
+
+// Column defines a column for tabular output.
+type Column struct {
+	Name  string // Display header (e.g. "ID", "STATUS")
+	Field string // JSON/map key to extract (e.g. "id", "status")
+}
+
+// New creates a Formatter for the given format string.
+// Supported formats: "json", "quiet", default is "table".
+func New(format string, w io.Writer) Formatter {
+	switch format {
+	case "json":
+		return &JSONFormatter{w: w}
+	case "quiet":
+		return &QuietFormatter{w: w}
+	default:
+		return &TableFormatter{w: w}
+	}
+}
+
+// AutoDetect returns the format string based on flag values.
+func AutoDetect(jsonFlag, quietFlag bool) string {
+	if jsonFlag {
+		return "json"
+	}
+	if quietFlag {
+		return "quiet"
+	}
+	return "table"
+}
+
+// FilterFields filters data to include only the specified fields.
+// Works with map[string]interface{}, []interface{}, slices of maps,
+// and arbitrary structs/slices (via JSON round-trip).
+// If fields is nil or empty, data is returned unchanged.
+func FilterFields(data interface{}, fields []string) interface{} {
+	if len(fields) == 0 || data == nil {
+		return data
+	}
+
+	fieldSet := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		fieldSet[f] = true
+	}
+
+	// Try direct map assertion
+	if m, ok := data.(map[string]interface{}); ok {
+		return filterMap(m, fieldSet)
+	}
+
+	// Try direct slice of maps
+	if items, ok := data.([]map[string]interface{}); ok {
+		result := make([]map[string]interface{}, len(items))
+		for i, item := range items {
+			result[i] = filterMap(item, fieldSet)
+		}
+		return result
+	}
+
+	// Try slice of interface{}
+	if items, ok := data.([]interface{}); ok {
+		result := make([]interface{}, len(items))
+		for i, item := range items {
+			if m, ok := item.(map[string]interface{}); ok {
+				result[i] = filterMap(m, fieldSet)
+			} else {
+				result[i] = filterViaJSON(item, fieldSet)
+			}
+		}
+		return result
+	}
+
+	// Fallback: JSON round-trip for structs and typed slices
+	return filterViaJSON(data, fieldSet)
+}
+
+// FilterColumns returns a subset of columns matching the specified field names.
+// If fields is nil or empty, all columns are returned.
+func FilterColumns(columns []Column, fields []string) []Column {
+	if len(fields) == 0 {
+		return columns
+	}
+
+	fieldSet := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		fieldSet[f] = true
+	}
+
+	var filtered []Column
+	for _, col := range columns {
+		if fieldSet[col.Field] {
+			filtered = append(filtered, col)
+		}
+	}
+
+	// If no columns matched, return original to avoid empty output
+	if len(filtered) == 0 {
+		return columns
+	}
+	return filtered
+}
+
+func filterMap(m map[string]interface{}, fieldSet map[string]bool) map[string]interface{} {
+	result := make(map[string]interface{}, len(fieldSet))
+	for k, v := range m {
+		if fieldSet[k] {
+			result[k] = v
+		}
+	}
+	return result
+}
+
+func filterViaJSON(data interface{}, fieldSet map[string]bool) interface{} {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return data
+	}
+
+	// Try as array
+	var items []map[string]interface{}
+	if err := json.Unmarshal(b, &items); err == nil {
+		result := make([]map[string]interface{}, len(items))
+		for i, item := range items {
+			result[i] = filterMap(item, fieldSet)
+		}
+		return result
+	}
+
+	// Try as single object
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err == nil {
+		return filterMap(m, fieldSet)
+	}
+
+	// Not filterable, return as-is
+	return data
+}
