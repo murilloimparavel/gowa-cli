@@ -1,0 +1,26 @@
+# Binary
+gowa
+gowa.exe
+dist/
+
+# Coverage
+coverage.out
+*.coverprofile
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Debug
+__debug_bin*
+
+# Runtime state (user-specific, not project files)
+# ~/.config/gowa/state.json
+# ~/.config/gowa/audit.log
