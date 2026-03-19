@@ -1,16 +1,20 @@
 package cmd
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/client"
-	"github.com/synkra/gowa-cli/internal/safety"
-	"github.com/synkra/gowa-cli/internal/service"
+	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
+	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 const riskWarning = `
@@ -52,6 +56,86 @@ func checkAcceptRisk(cmd *cobra.Command) error {
 	}
 }
 
+// readRecipientsFile reads phone numbers from a file, one per line.
+// Empty lines and lines starting with # are skipped.
+func readRecipientsFile(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("opening recipients file: %w", err)
+	}
+	defer f.Close()
+
+	var phones []string
+	scanner := bufio.NewScanner(f)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		phones = append(phones, line)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("reading recipients file: %w", err)
+	}
+	if len(phones) == 0 {
+		return nil, fmt.Errorf("recipients file %s contains no phone numbers", path)
+	}
+	return phones, nil
+}
+
+// validateRecipients validates all phone numbers and returns an error on the first invalid one.
+func validateRecipients(phones []string) error {
+	for i, phone := range phones {
+		if err := safety.ValidatePhone(phone); err != nil {
+			return fmt.Errorf("recipient #%d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// checkToFlags checks that --to and --to-file are not both set, and returns
+// the list of recipients. If --to-file is set, reads recipients from the file.
+// If --to is set, returns a single-element slice. Returns error if neither is set.
+func checkToFlags(cmd *cobra.Command) ([]string, error) {
+	to, _ := cmd.Flags().GetString("to")
+	toFile, _ := cmd.Flags().GetString("to-file")
+
+	if to != "" && toFile != "" {
+		return nil, &client.CLIError{
+			Type:     "usage_error",
+			Code:     2,
+			Message:  "--to and --to-file are mutually exclusive",
+			Recovery: "Use --to for a single recipient or --to-file for batch sending, not both",
+		}
+	}
+
+	if to == "" && toFile == "" {
+		return nil, fmt.Errorf("--to or --to-file flag is required")
+	}
+
+	if toFile != "" {
+		phones, err := readRecipientsFile(toFile)
+		if err != nil {
+			return nil, err
+		}
+		return phones, nil
+	}
+
+	return []string{to}, nil
+}
+
+// BatchResult holds the outcome of a single send in a batch operation.
+type BatchResult struct {
+	Recipient string `json:"recipient"`
+	MessageID string `json:"message_id,omitempty"`
+	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"`
+}
+
+const batchDelay = 2 * time.Second
+
 var sendCmd = &cobra.Command{
 	Use:   "send",
 	Short: "Send messages (text, media, files)",
@@ -72,15 +156,20 @@ var sendTextCmd = &cobra.Command{
 	Short: "Send text message",
 	Example: `  gowa send text --to 5511999999999 "Hello World"
   gowa send text --to 5511999999999 "Reply" --reply MSG_ID
-  echo "piped message" | gowa send text --to 5511999999999`,
+  echo "piped message" | gowa send text --to 5511999999999
+  gowa send text --to-file recipients.txt "Hello everyone"
+  gowa send text --to 5511999999999 "Hello" --dry-run`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		to, _ := cmd.Flags().GetString("to")
 		reply, _ := cmd.Flags().GetString("reply")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-		if to == "" {
-			return fmt.Errorf("--to flag is required")
+		recipients, err := checkToFlags(cmd)
+		if err != nil {
+			return err
 		}
-		if err := safety.ValidatePhone(to); err != nil {
+
+		// Validate all recipients
+		if err := validateRecipients(recipients); err != nil {
 			return err
 		}
 
@@ -102,13 +191,86 @@ var sendTextCmd = &cobra.Command{
 			return fmt.Errorf("message text is required")
 		}
 
-		svc := service.NewSendService(runCtx.Client)
-		result, err := svc.Text(to, message, reply)
-		if err != nil {
-			return err
+		// Dry-run: preview without sending
+		if dryRun {
+			if len(recipients) == 1 {
+				return runCtx.Formatter.FormatSingle(map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send text",
+					"to":                 recipients[0],
+					"message":            message,
+					"reply_to":           reply,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			// Batch dry-run: show all recipients
+			previews := make([]map[string]interface{}, 0, len(recipients))
+			for _, phone := range recipients {
+				previews = append(previews, map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send text",
+					"to":                 phone,
+					"message":            message,
+					"reply_to":           reply,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			return runCtx.Formatter.Format(previews, []output.Column{
+				{Name: "TO", Field: "to"},
+				{Name: "COMMAND", Field: "command"},
+				{Name: "MESSAGE", Field: "message"},
+				{Name: "WOULD_SEND", Field: "would_send"},
+			})
 		}
 
-		return runCtx.Formatter.FormatSingle(result)
+		// Single recipient — original behavior
+		if len(recipients) == 1 {
+			svc := service.NewSendService(runCtx.Client)
+			result, err := svc.Text(recipients[0], message, reply)
+			if err != nil {
+				return err
+			}
+			return runCtx.Formatter.FormatSingle(result)
+		}
+
+		// Batch send
+		svc := service.NewSendService(runCtx.Client)
+		results := make([]BatchResult, 0, len(recipients))
+		for i, phone := range recipients {
+			if i > 0 {
+				time.Sleep(batchDelay)
+			}
+			result, err := svc.Text(phone, message, reply)
+			if err != nil {
+				// Check if rate limit error — stop batch
+				var cliErr *client.CLIError
+				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
+					results = append(results, BatchResult{
+						Recipient: phone,
+						Status:    "rate_limited",
+						Error:     err.Error(),
+					})
+					// Output partial results and return the rate limit error
+					_ = runCtx.Formatter.Format(results, batchColumns())
+					return err
+				}
+				results = append(results, BatchResult{
+					Recipient: phone,
+					Status:    "error",
+					Error:     err.Error(),
+				})
+				continue
+			}
+			results = append(results, BatchResult{
+				Recipient: phone,
+				MessageID: result.MessageID,
+				Status:    result.Status,
+			})
+		}
+
+		return runCtx.Formatter.Format(results, batchColumns())
 	},
 }
 
@@ -116,19 +278,25 @@ var sendImageCmd = &cobra.Command{
 	Use:   "image",
 	Short: "Send image",
 	Example: `  gowa send image --to 5511999999999 --file photo.jpg
-  gowa send image --to 5511999999999 --file photo.jpg --caption "Look at this!"`,
+  gowa send image --to 5511999999999 --file photo.jpg --caption "Look at this!"
+  gowa send image --to-file recipients.txt --file photo.jpg
+  gowa send image --to 5511999999999 --file photo.jpg --dry-run`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		to, _ := cmd.Flags().GetString("to")
 		file, _ := cmd.Flags().GetString("file")
 		caption, _ := cmd.Flags().GetString("caption")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-		if to == "" {
-			return fmt.Errorf("--to flag is required")
+		recipients, err := checkToFlags(cmd)
+		if err != nil {
+			return err
 		}
+
 		if file == "" {
 			return fmt.Errorf("--file flag is required")
 		}
-		if err := safety.ValidatePhone(to); err != nil {
+
+		// Validate all recipients
+		if err := validateRecipients(recipients); err != nil {
 			return err
 		}
 		if err := safety.ValidateFilePath(file); err != nil {
@@ -138,56 +306,232 @@ var sendImageCmd = &cobra.Command{
 			return err
 		}
 
-		svc := service.NewSendService(runCtx.Client)
-		result, err := svc.Image(to, file, caption)
-		if err != nil {
-			return err
+		// Get file size for dry-run/preview
+		var fileSize int64
+		if info, err := os.Stat(file); err == nil {
+			fileSize = info.Size()
 		}
 
-		return runCtx.Formatter.FormatSingle(result)
+		// Dry-run: preview without sending
+		if dryRun {
+			if len(recipients) == 1 {
+				return runCtx.Formatter.FormatSingle(map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send image",
+					"to":                 recipients[0],
+					"file":               file,
+					"file_size":          fileSize,
+					"caption":            caption,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			previews := make([]map[string]interface{}, 0, len(recipients))
+			for _, phone := range recipients {
+				previews = append(previews, map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send image",
+					"to":                 phone,
+					"file":               file,
+					"file_size":          fileSize,
+					"caption":            caption,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			return runCtx.Formatter.Format(previews, []output.Column{
+				{Name: "TO", Field: "to"},
+				{Name: "COMMAND", Field: "command"},
+				{Name: "FILE", Field: "file"},
+				{Name: "WOULD_SEND", Field: "would_send"},
+			})
+		}
+
+		// Single recipient — original behavior
+		if len(recipients) == 1 {
+			svc := service.NewSendService(runCtx.Client)
+			result, err := svc.Image(recipients[0], file, caption)
+			if err != nil {
+				return err
+			}
+			return runCtx.Formatter.FormatSingle(result)
+		}
+
+		// Batch send
+		svc := service.NewSendService(runCtx.Client)
+		results := make([]BatchResult, 0, len(recipients))
+		for i, phone := range recipients {
+			if i > 0 {
+				time.Sleep(batchDelay)
+			}
+			result, err := svc.Image(phone, file, caption)
+			if err != nil {
+				var cliErr *client.CLIError
+				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
+					results = append(results, BatchResult{
+						Recipient: phone,
+						Status:    "rate_limited",
+						Error:     err.Error(),
+					})
+					_ = runCtx.Formatter.Format(results, batchColumns())
+					return err
+				}
+				results = append(results, BatchResult{
+					Recipient: phone,
+					Status:    "error",
+					Error:     err.Error(),
+				})
+				continue
+			}
+			results = append(results, BatchResult{
+				Recipient: phone,
+				MessageID: result.MessageID,
+				Status:    result.Status,
+			})
+		}
+
+		return runCtx.Formatter.Format(results, batchColumns())
 	},
 }
 
 var sendFileCmd = &cobra.Command{
 	Use:   "file",
 	Short: "Send document/file",
-	Example: `  gowa send file --to 5511999999999 --file report.pdf`,
+	Example: `  gowa send file --to 5511999999999 --file report.pdf
+  gowa send file --to-file recipients.txt --file report.pdf
+  gowa send file --to 5511999999999 --file report.pdf --dry-run`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		to, _ := cmd.Flags().GetString("to")
 		file, _ := cmd.Flags().GetString("file")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-		if to == "" {
-			return fmt.Errorf("--to flag is required")
+		recipients, err := checkToFlags(cmd)
+		if err != nil {
+			return err
 		}
+
 		if file == "" {
 			return fmt.Errorf("--file flag is required")
 		}
-		if err := safety.ValidatePhone(to); err != nil {
+
+		// Validate all recipients
+		if err := validateRecipients(recipients); err != nil {
 			return err
 		}
 		if err := safety.ValidateFilePath(file); err != nil {
 			return err
 		}
 
-		svc := service.NewSendService(runCtx.Client)
-		result, err := svc.File(to, file)
-		if err != nil {
-			return err
+		// Get file size for dry-run/preview
+		var fileSize int64
+		if info, err := os.Stat(file); err == nil {
+			fileSize = info.Size()
 		}
 
-		return runCtx.Formatter.FormatSingle(result)
+		// Dry-run: preview without sending
+		if dryRun {
+			if len(recipients) == 1 {
+				return runCtx.Formatter.FormatSingle(map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send file",
+					"to":                 recipients[0],
+					"file":               file,
+					"file_size":          fileSize,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			previews := make([]map[string]interface{}, 0, len(recipients))
+			for _, phone := range recipients {
+				previews = append(previews, map[string]interface{}{
+					"dry_run":            true,
+					"command":            "send file",
+					"to":                 phone,
+					"file":               file,
+					"file_size":          fileSize,
+					"would_send":         true,
+					"validations_passed": true,
+				})
+			}
+			return runCtx.Formatter.Format(previews, []output.Column{
+				{Name: "TO", Field: "to"},
+				{Name: "COMMAND", Field: "command"},
+				{Name: "FILE", Field: "file"},
+				{Name: "WOULD_SEND", Field: "would_send"},
+			})
+		}
+
+		// Single recipient — original behavior
+		if len(recipients) == 1 {
+			svc := service.NewSendService(runCtx.Client)
+			result, err := svc.File(recipients[0], file)
+			if err != nil {
+				return err
+			}
+			return runCtx.Formatter.FormatSingle(result)
+		}
+
+		// Batch send
+		svc := service.NewSendService(runCtx.Client)
+		results := make([]BatchResult, 0, len(recipients))
+		for i, phone := range recipients {
+			if i > 0 {
+				time.Sleep(batchDelay)
+			}
+			result, err := svc.File(phone, file)
+			if err != nil {
+				var cliErr *client.CLIError
+				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
+					results = append(results, BatchResult{
+						Recipient: phone,
+						Status:    "rate_limited",
+						Error:     err.Error(),
+					})
+					_ = runCtx.Formatter.Format(results, batchColumns())
+					return err
+				}
+				results = append(results, BatchResult{
+					Recipient: phone,
+					Status:    "error",
+					Error:     err.Error(),
+				})
+				continue
+			}
+			results = append(results, BatchResult{
+				Recipient: phone,
+				MessageID: result.MessageID,
+				Status:    result.Status,
+			})
+		}
+
+		return runCtx.Formatter.Format(results, batchColumns())
 	},
 }
 
+// batchColumns returns the standard column definitions for batch send results.
+func batchColumns() []output.Column {
+	return []output.Column{
+		{Name: "RECIPIENT", Field: "recipient"},
+		{Name: "MESSAGE_ID", Field: "message_id"},
+		{Name: "STATUS", Field: "status"},
+		{Name: "ERROR", Field: "error"},
+	}
+}
+
 func init() {
-	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID (required)")
+	// Dry-run flag on send parent (available to all subcommands)
+	sendCmd.PersistentFlags().Bool("dry-run", false, "Validate inputs and preview the request without sending")
+
+	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID")
+	sendTextCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
 	sendTextCmd.Flags().String("reply", "", "Message ID to reply to")
 
-	sendImageCmd.Flags().String("to", "", "Recipient phone number or JID (required)")
+	sendImageCmd.Flags().String("to", "", "Recipient phone number or JID")
+	sendImageCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
 	sendImageCmd.Flags().String("file", "", "Image file path (required)")
 	sendImageCmd.Flags().String("caption", "", "Image caption")
 
-	sendFileCmd.Flags().String("to", "", "Recipient phone number or JID (required)")
+	sendFileCmd.Flags().String("to", "", "Recipient phone number or JID")
+	sendFileCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
 	sendFileCmd.Flags().String("file", "", "File path (required)")
 
 	sendCmd.AddCommand(sendTextCmd)

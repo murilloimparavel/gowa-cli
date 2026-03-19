@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/synkra/gowa-cli/internal/client"
-	"github.com/synkra/gowa-cli/internal/safety"
+	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
 
 type SendResult struct {
