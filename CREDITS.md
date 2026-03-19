@@ -10,6 +10,7 @@
 
 - **Created by:** Murillo Imparavel ([@murilloimparavel](https://github.com/murilloimparavel))
 - **AI-Assisted Development:** Built with [Claude Code](https://claude.ai) (Anthropic) — AI pair programming for architecture, implementation, testing, and documentation
+- **Development Framework:** Orchestrated with [AIOS-Core](https://github.com/murilloimparavel/aios-core) — AI-Orchestrated System for agent-driven development workflows
 
 ### Core Dependencies
 
@@ -36,6 +37,7 @@
 
 - **Aldino Kemal** — for creating and maintaining the GOWA REST API that makes this CLI possible
 - **tulir** — for whatsmeow, the Go library powering GOWA's WhatsApp connectivity
+- **[BMad](https://github.com/bmadcode/BMAD-METHOD)** — for the BMAD Method, the agent orchestration methodology that inspired AIOS-Core's architecture
 - The Go community
 - The Cobra/Viper ecosystem maintainers
 
@@ -49,6 +51,7 @@
 
 - **Criado por:** Murillo Imparavel ([@murilloimparavel](https://github.com/murilloimparavel))
 - **Desenvolvimento Assistido por IA:** Construido com [Claude Code](https://claude.ai) (Anthropic) — programacao em par com IA para arquitetura, implementacao, testes e documentacao
+- **Framework de Desenvolvimento:** Orquestrado com [AIOS-Core](https://github.com/murilloimparavel/aios-core) — Sistema Orquestrado por IA para workflows de desenvolvimento orientados por agentes
 
 ### Dependencias Principais
 
@@ -75,6 +78,7 @@
 
 - **Aldino Kemal** — por criar e manter a GOWA REST API que torna esta CLI possivel
 - **tulir** — pelo whatsmeow, a biblioteca Go que alimenta a conectividade WhatsApp do GOWA
+- **[BMad](https://github.com/bmadcode/BMAD-METHOD)** — pelo BMAD Method, a metodologia de orquestracao de agentes que inspirou a arquitetura do AIOS-Core
 - A comunidade Go
 - Os mantenedores do ecossistema Cobra/Viper
 
@@ -88,6 +92,7 @@
 
 - **Creado por:** Murillo Imparavel ([@murilloimparavel](https://github.com/murilloimparavel))
 - **Desarrollo Asistido por IA:** Construido con [Claude Code](https://claude.ai) (Anthropic) — programacion en pareja con IA para arquitectura, implementacion, pruebas y documentacion
+- **Framework de Desarrollo:** Orquestado con [AIOS-Core](https://github.com/murilloimparavel/aios-core) — Sistema Orquestado por IA para workflows de desarrollo orientados por agentes
 
 ### Dependencias Principales
 
@@ -114,5 +119,6 @@
 
 - **Aldino Kemal** — por crear y mantener la GOWA REST API que hace posible esta CLI
 - **tulir** — por whatsmeow, la biblioteca Go que alimenta la conectividad WhatsApp de GOWA
+- **[BMad](https://github.com/bmadcode/BMAD-METHOD)** — por el BMAD Method, la metodologia de orquestacion de agentes que inspiro la arquitectura de AIOS-Core
 - La comunidad Go
 - Los mantenedores del ecosistema Cobra/Viper
