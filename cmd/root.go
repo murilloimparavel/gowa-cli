@@ -1,15 +1,17 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/auth"
-	"github.com/synkra/gowa-cli/internal/client"
-	"github.com/synkra/gowa-cli/internal/config"
-	"github.com/synkra/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/auth"
+	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/config"
+	"github.com/murilloimparavel/gowa-cli/internal/output"
 )
 
 var (
@@ -66,7 +68,17 @@ Get started:
 		}
 
 		a := auth.New(cfg)
-		c := client.New(cfg, a)
+
+		var timeout time.Duration
+		if t, _ := cmd.Flags().GetString("timeout"); t != "" {
+			var err error
+			timeout, err = time.ParseDuration(t)
+			if err != nil {
+				return fmt.Errorf("invalid --timeout value %q: %w", t, err)
+			}
+		}
+
+		c := client.New(cfg, a, timeout)
 
 		jsonFlag, _ := cmd.Flags().GetBool("json")
 		quietFlag, _ := cmd.Flags().GetBool("quiet")
@@ -90,15 +102,39 @@ func SetVersion(version, commit, date string) {
 
 func Execute() int {
 	if err := rootCmd.Execute(); err != nil {
+		jsonFlag, _ := rootCmd.PersistentFlags().GetBool("json")
+
 		var cliErr *client.CLIError
 		if errors.As(err, &cliErr) {
-			fmt.Fprintln(os.Stderr, cliErr.Error())
+			if jsonFlag {
+				writeJSONError(cliErr.Type, cliErr.Code, cliErr.Message, cliErr.Recovery)
+			} else {
+				fmt.Fprintln(os.Stderr, cliErr.Error())
+			}
 			return cliErr.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "Error: "+err.Error())
+
+		if jsonFlag {
+			writeJSONError("general", 1, err.Error(), "")
+		} else {
+			fmt.Fprintln(os.Stderr, "Error: "+err.Error())
+		}
 		return 1
 	}
 	return 0
+}
+
+func writeJSONError(errType string, code int, message, recovery string) {
+	payload := map[string]interface{}{
+		"error":   true,
+		"type":    errType,
+		"code":    code,
+		"message": message,
+	}
+	if recovery != "" {
+		payload["recovery"] = recovery
+	}
+	_ = json.NewEncoder(os.Stderr).Encode(payload)
 }
 
 func init() {
@@ -108,4 +144,5 @@ func init() {
 	rootCmd.PersistentFlags().String("api-url", "", "GOWA server URL override")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
 	rootCmd.PersistentFlags().Bool("accept-risk", false, "Accept risks of using unofficial WhatsApp API")
+	rootCmd.PersistentFlags().String("timeout", "30s", "HTTP request timeout (e.g., 10s, 1m)")
 }

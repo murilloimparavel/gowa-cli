@@ -27,6 +27,8 @@ func New() (*Config, error) {
 	v.SetDefault("password", "")
 	v.SetDefault("device_id", "")
 	v.SetDefault("output", DefaultOutput)
+	v.SetDefault("risk_accepted", false)
+	v.SetDefault("timeout", "30s")
 
 	v.SetEnvPrefix("GOWA")
 	v.AutomaticEnv()
@@ -54,6 +56,8 @@ func (c *Config) Username() string    { return c.v.GetString("username") }
 func (c *Config) Password() string    { return c.v.GetString("password") }
 func (c *Config) DeviceID() string    { return c.v.GetString("device_id") }
 func (c *Config) OutputFormat() string { return c.v.GetString("output") }
+func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }
+func (c *Config) Timeout() string       { return c.v.GetString("timeout") }
 
 func (c *Config) Set(key, value string) {
 	c.v.Set(key, value)
