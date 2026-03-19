@@ -9,7 +9,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"github.com/synkra/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/client"
 )
 
 var authCmd = &cobra.Command{
@@ -21,10 +21,14 @@ var authCmd = &cobra.Command{
 var authLoginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate with GOWA server",
-	Example: `  gowa auth login --url http://localhost:3000 --username admin --password secret
+	Example: `  gowa auth login --api-url http://localhost:3000 --username admin --password secret
   gowa auth login  # interactive mode (prompts for credentials)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		apiURL, _ := cmd.Flags().GetString("url")
+		apiURL, _ := cmd.Flags().GetString("api-url")
+		if apiURL == "" {
+			// Fallback to deprecated --url flag for backward compatibility
+			apiURL, _ = cmd.Flags().GetString("url")
+		}
 		username, _ := cmd.Flags().GetString("username")
 		password, _ := cmd.Flags().GetString("password")
 
@@ -155,7 +159,9 @@ func prompt(label, defaultVal string) string {
 }
 
 func init() {
-	authLoginCmd.Flags().String("url", "", "GOWA server URL")
+	authLoginCmd.Flags().String("api-url", "", "GOWA server URL")
+	authLoginCmd.Flags().String("url", "", "GOWA server URL (deprecated: use --api-url)")
+	_ = authLoginCmd.Flags().MarkDeprecated("url", "use --api-url instead")
 	authLoginCmd.Flags().String("username", "", "Basic auth username")
 	authLoginCmd.Flags().String("password", "", "Basic auth password")
 
