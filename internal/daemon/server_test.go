@@ -88,8 +88,8 @@ func TestServerTokenAuth(t *testing.T) {
 	if resp.Error == nil {
 		t.Error("expected auth error, got nil")
 	}
-	if resp.Error != nil && resp.Error.Code != -32600 {
-		t.Errorf("error code = %d, want -32600", resp.Error.Code)
+	if resp.Error != nil && resp.Error.Code != -32001 {
+		t.Errorf("error code = %d, want -32001", resp.Error.Code)
 	}
 }
 
