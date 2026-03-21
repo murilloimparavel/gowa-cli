@@ -47,8 +47,9 @@ Get started:
 			return nil
 		}
 
-		if cmd.Name() == "pair" {
-			// pair command uses whatsmeow directly, not REST API
+		// Commands that bypass REST API setup
+		switch cmd.Name() {
+		case "pair", "start", "stop", "status", "logs":
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
