@@ -353,6 +353,13 @@ func (d *Daemon) registerHandlers() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+
+		// Typing indicator before text messages (anti-ban measure)
+		if err := d.wa.SendChatPresence(ctx, p.To, true); err == nil {
+			time.Sleep(1500 * time.Millisecond) // typing_delay_ms default
+			d.wa.SendChatPresence(ctx, p.To, false)
+		}
+
 		return d.wa.SendText(ctx, p.To, p.Message, p.ReplyTo)
 	})
 
