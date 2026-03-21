@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/murilloimparavel/gowa-cli/internal/client"
 	"github.com/murilloimparavel/gowa-cli/internal/daemon"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
 
 // Messenger is the unified interface for sending WhatsApp messages
@@ -20,12 +22,30 @@ type Messenger interface {
 
 // DaemonMessenger sends messages via the daemon Unix socket.
 type DaemonMessenger struct {
-	client *daemon.Client
+	client    *daemon.Client
+	auditPath string
 }
 
 // NewDaemonMessenger creates a messenger that routes through the daemon.
 func NewDaemonMessenger(dc *daemon.Client) *DaemonMessenger {
-	return &DaemonMessenger{client: dc}
+	return &DaemonMessenger{
+		client:    dc,
+		auditPath: safety.DefaultAuditPath(),
+	}
+}
+
+// logAudit records a send operation to the audit log.
+func (m *DaemonMessenger) logAudit(operation, recipient, result string, sendErr error) {
+	entry := safety.AuditEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Operation: operation,
+		Recipient: recipient,
+		Result:    result,
+	}
+	if sendErr != nil {
+		entry.ErrorMessage = sendErr.Error()
+	}
+	_ = safety.LogSendOperationTo(m.auditPath, entry)
 }
 
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
@@ -35,6 +55,7 @@ func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo str
 		"reply_to": replyTo,
 	})
 	if err != nil {
+		m.logAudit("send_text", to, "error", err)
 		return nil, &client.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
@@ -43,7 +64,13 @@ func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo str
 			Original: err,
 		}
 	}
-	return parseDaemonResult(resp)
+	result, parseErr := parseDaemonResult(resp)
+	if parseErr != nil {
+		m.logAudit("send_text", to, "error", parseErr)
+		return nil, parseErr
+	}
+	m.logAudit("send_text", to, "success", nil)
+	return result, nil
 }
 
 func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error) {
@@ -53,6 +80,7 @@ func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption s
 		"caption": caption,
 	})
 	if err != nil {
+		m.logAudit("send_image", to, "error", err)
 		return nil, &client.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
@@ -61,7 +89,13 @@ func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption s
 			Original: err,
 		}
 	}
-	return parseDaemonResult(resp)
+	result, parseErr := parseDaemonResult(resp)
+	if parseErr != nil {
+		m.logAudit("send_image", to, "error", parseErr)
+		return nil, parseErr
+	}
+	m.logAudit("send_image", to, "success", nil)
+	return result, nil
 }
 
 func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*SendResult, error) {
@@ -70,6 +104,7 @@ func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*S
 		"file": filePath,
 	})
 	if err != nil {
+		m.logAudit("send_file", to, "error", err)
 		return nil, &client.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
@@ -78,7 +113,13 @@ func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*S
 			Original: err,
 		}
 	}
-	return parseDaemonResult(resp)
+	result, parseErr := parseDaemonResult(resp)
+	if parseErr != nil {
+		m.logAudit("send_file", to, "error", parseErr)
+		return nil, parseErr
+	}
+	m.logAudit("send_file", to, "success", nil)
+	return result, nil
 }
 
 func (m *DaemonMessenger) Close() error { return nil }

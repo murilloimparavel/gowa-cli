@@ -321,7 +321,7 @@ func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 // Close disconnects and closes the session database. Implements io.Closer.
 func (w *WaClient) Close() error {
 	w.client.Disconnect()
-	return nil
+	return w.container.Close()
 }
 
 // UnderlyingClient returns the raw whatsmeow client for advanced usage.

@@ -165,7 +165,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	if req.Token != s.token {
 		writeResponse(conn, RPCResponse{
 			JSONRPC: "2.0",
-			Error:   &RPCError{Code: -32600, Message: "Invalid token"},
+			Error:   &RPCError{Code: -32001, Message: "Invalid token"},
 			ID:      req.ID,
 		})
 		return
