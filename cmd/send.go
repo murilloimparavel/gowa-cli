@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/client"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
-	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 const riskWarning = `
@@ -134,7 +134,10 @@ type BatchResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
-const batchDelay = 2 * time.Second
+// randomBatchDelay returns a randomized delay between 1-5 seconds for anti-ban.
+func randomBatchDelay() time.Duration {
+	return time.Duration(1000+rand.Intn(4000)) * time.Millisecond
+}
 
 var sendCmd = &cobra.Command{
 	Use:   "send",
@@ -225,24 +228,22 @@ var sendTextCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.Text(recipients[0], message, reply)
+			result, err := runCtx.Messenger.SendText(cmd.Context(), recipients[0], message, reply)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.Text(phone, message, reply)
+			result, err := runCtx.Messenger.SendText(cmd.Context(), phone, message, reply)
 			if err != nil {
 				// Check if rate limit error — stop batch
 				var cliErr *client.CLIError
@@ -347,24 +348,22 @@ var sendImageCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.Image(recipients[0], file, caption)
+			result, err := runCtx.Messenger.SendImage(cmd.Context(), recipients[0], file, caption)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.Image(phone, file, caption)
+			result, err := runCtx.Messenger.SendImage(cmd.Context(), phone, file, caption)
 			if err != nil {
 				var cliErr *client.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
@@ -460,24 +459,22 @@ var sendFileCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.File(recipients[0], file)
+			result, err := runCtx.Messenger.SendFile(cmd.Context(), recipients[0], file)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.File(phone, file)
+			result, err := runCtx.Messenger.SendFile(cmd.Context(), phone, file)
 			if err != nil {
 				var cliErr *client.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {

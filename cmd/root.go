@@ -11,7 +11,9 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/auth"
 	"github.com/murilloimparavel/gowa-cli/internal/client"
 	"github.com/murilloimparavel/gowa-cli/internal/config"
+	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 var (
@@ -25,6 +27,7 @@ type RunContext struct {
 	Auth      *auth.Auth
 	Client    *client.Client
 	Formatter output.Formatter
+	Messenger service.Messenger
 }
 
 var runCtx = &RunContext{}
@@ -99,6 +102,27 @@ Get started:
 		runCtx.Auth = a
 		runCtx.Client = c
 		runCtx.Formatter = f
+
+		// Auto-detect messenger mode:
+		// 1. If --api-url is explicitly set → REST mode
+		// 2. If daemon is running → Daemon mode
+		// 3. Otherwise → REST mode (default, backward compat)
+		apiURL, _ := cmd.Flags().GetString("api-url")
+		if apiURL != "" {
+			runCtx.Messenger = service.NewRESTMessenger(c)
+		} else if paths, pathErr := daemon.NewPaths(); pathErr == nil {
+			if running, _ := daemon.IsRunning(paths.PID); running {
+				if dc, dcErr := daemon.NewClient(paths.Socket, paths.Token); dcErr == nil {
+					runCtx.Messenger = service.NewDaemonMessenger(dc)
+				} else {
+					runCtx.Messenger = service.NewRESTMessenger(c)
+				}
+			} else {
+				runCtx.Messenger = service.NewRESTMessenger(c)
+			}
+		} else {
+			runCtx.Messenger = service.NewRESTMessenger(c)
+		}
 
 		return nil
 	},
