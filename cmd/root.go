@@ -47,6 +47,15 @@ Get started:
 			return nil
 		}
 
+		if cmd.Name() == "pair" {
+			// pair command uses whatsmeow directly, not REST API
+			jsonFlag, _ := cmd.Flags().GetBool("json")
+			quietFlag, _ := cmd.Flags().GetBool("quiet")
+			format := output.AutoDetect(jsonFlag, quietFlag)
+			runCtx.Formatter = output.New(format, os.Stdout)
+			return nil
+		}
+
 		if cmd.Name() == "version" {
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
