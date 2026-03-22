@@ -1,6 +1,6 @@
 {
   "name": "gowa",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "description": "WhatsApp CLI with embedded connection via whatsmeow daemon (no external server required)",
   "module": "github.com/murilloimparavel/gowa-cli",
   "global_flags": [
@@ -111,7 +111,7 @@
         "gowa daemon status --json"
       ],
       "exit_codes": [0, 1],
-      "output_fields": ["running", "pid", "connected", "uptime"],
+      "output_fields": ["running", "pid", "whatsapp_connected", "connection_status", "uptime_seconds", "cb_state", "cb_failures", "mode"],
       "side_effects": [],
       "idempotent": true,
       "requires_auth": false,
@@ -156,7 +156,7 @@
         "gowa device status --json"
       ],
       "exit_codes": [0, 1, 5, 7],
-      "output_fields": ["device_jid", "connected", "battery", "platform"],
+      "output_fields": ["connected", "logged_in", "needs_pairing"],
       "side_effects": [],
       "idempotent": true,
       "requires_auth": false,
@@ -408,6 +408,126 @@
       "requires_daemon": true
     },
     {
+      "name": "chat unread",
+      "description": "List chats with unread messages. Requires daemon running.",
+      "flags": [],
+      "examples": [
+        "gowa chat unread",
+        "gowa chat unread --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["jid", "name", "last_msg_preview", "unread_count"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "chat read",
+      "description": "Mark a chat as read, resetting its unread count and marking all messages as read. Requires daemon running.",
+      "args": [
+        {
+          "name": "jid",
+          "required": true,
+          "description": "Chat JID (phone number or full JID)"
+        }
+      ],
+      "flags": [],
+      "examples": [
+        "gowa chat read 5511999999999",
+        "gowa chat read 5511999999999@s.whatsapp.net --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["jid", "status"],
+      "side_effects": ["updates unread count and message read status in local store"],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "chat search",
+      "description": "Search messages across all chats by text content. Uses FTS5 when available, falls back to LIKE. Requires daemon running.",
+      "args": [
+        {
+          "name": "query",
+          "required": true,
+          "description": "Text to search for in message content"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--limit",
+          "type": "int",
+          "required": false,
+          "default": 50,
+          "description": "Maximum number of results"
+        }
+      ],
+      "examples": [
+        "gowa chat search \"meeting\"",
+        "gowa chat search \"invoice\" --limit 10 --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["id", "chat_jid", "sender_jid", "text", "timestamp"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "contact list",
+      "description": "List WhatsApp contacts from local store. Requires daemon running.",
+      "flags": [
+        {
+          "name": "--limit",
+          "type": "int",
+          "required": false,
+          "default": 100,
+          "description": "Maximum number of contacts"
+        }
+      ],
+      "examples": [
+        "gowa contact list",
+        "gowa contact list --limit 50 --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["jid", "push_name", "full_name", "business_name", "phone"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "contact search",
+      "description": "Search contacts by name or phone number. Requires daemon running.",
+      "args": [
+        {
+          "name": "query",
+          "required": true,
+          "description": "Text to search for in contact names or phone numbers"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--limit",
+          "type": "int",
+          "required": false,
+          "default": 50,
+          "description": "Maximum number of results"
+        }
+      ],
+      "examples": [
+        "gowa contact search \"john\"",
+        "gowa contact search \"5511\" --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["jid", "push_name", "full_name", "business_name", "phone"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
       "name": "logout",
       "description": "Unlink WhatsApp session and clean up local data. Optionally purge all local state with --purge.",
       "flags": [
@@ -564,7 +684,7 @@
     ],
     "audit_log": "~/.config/gowa/audit.log",
     "input_validation": {
-      "phone": "E.164 format: 10-15 digits, optional @s.whatsapp.net suffix",
+      "phone": "E.164 format: 10-15 digits (accepts +, spaces, dashes which are stripped), optional @s.whatsapp.net suffix",
       "file_path": "must exist, must be a file (not directory)",
       "image_extensions": [".jpg", ".jpeg", ".png", ".gif", ".webp"],
       "date_format": "RFC3339 (e.g. 2024-01-15T10:30:00Z)"
