@@ -20,6 +20,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 
 	"github.com/murilloimparavel/gowa-cli/internal/msgstore"
+	"github.com/murilloimparavel/gowa-cli/internal/safety"
 	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
 
@@ -39,6 +40,7 @@ type Daemon struct {
 	server     *Server
 	wa         *whatsapp.WaClient
 	store      *msgstore.MsgStore
+	cb         *safety.CircuitBreaker
 	started    time.Time
 	connStatus atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
 	cancelFunc context.CancelFunc
@@ -181,16 +183,25 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 
+	// Circuit breaker: 5 failures in 30min window → 30min cooldown
+	cb := safety.NewCircuitBreaker(5, 30*time.Minute, 30*time.Minute)
+
 	d := &Daemon{
 		paths:      paths,
 		lock:       lock,
 		server:     server,
 		wa:         wa,
 		store:      store,
+		cb:         cb,
 		started:    time.Now(),
 		cancelFunc: cancel,
 	}
 	d.connStatus.Store(ConnStatusReconnecting)
+
+	// Configure AutoReconnectHook: block reconnection when CB is open
+	wa.UnderlyingClient().AutoReconnectHook = func(err error) bool {
+		return cb.Allow() == nil
+	}
 
 	// Register RPC handlers
 	d.registerHandlers()
@@ -422,6 +433,7 @@ func (d *Daemon) registerEventHandlers() {
 	d.wa.OnDisconnect(func(evt *events.Disconnected) {
 		slog.Warn("WhatsApp disconnected, will auto-reconnect")
 		d.connStatus.Store(ConnStatusReconnecting)
+		d.cb.RecordFailure()
 	})
 
 	// Register handlers for additional event types via underlying client
@@ -432,6 +444,7 @@ func (d *Daemon) registerEventHandlers() {
 		case *events.Connected:
 			slog.Info("WhatsApp connected")
 			d.connStatus.Store(ConnStatusConnected)
+			d.cb.RecordSuccess()
 
 		case *events.LoggedOut:
 			slog.Error("WhatsApp logged out — session expired, need re-pair",
@@ -583,7 +596,7 @@ func (d *Daemon) registerHandlers() {
 	})
 
 	d.server.Register("daemon.status", func(params json.RawMessage) (interface{}, error) {
-		return map[string]interface{}{
+		status := map[string]interface{}{
 			"running":                true,
 			"pid":                    os.Getpid(),
 			"uptime_seconds":         int(time.Since(d.started).Seconds()),
@@ -592,7 +605,14 @@ func (d *Daemon) registerHandlers() {
 			"last_activity":          d.server.LastActive().Format(time.RFC3339),
 			"idle_timeout_remaining": d.server.idleTimeout - time.Since(d.server.LastActive()),
 			"mode":                   "daemon",
-		}, nil
+		}
+
+		// Include circuit breaker state
+		cbState := d.cb.State()
+		status["cb_state"] = string(cbState)
+		status["cb_failures"] = d.cb.Failures()
+
+		return status, nil
 	})
 
 	d.server.Register("daemon.shutdown", func(params json.RawMessage) (interface{}, error) {

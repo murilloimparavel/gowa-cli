@@ -196,6 +196,13 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 			if uptime, ok := status["uptime_seconds"].(float64); ok {
 				fmt.Fprintf(os.Stderr, "  Uptime: %s\n", (time.Duration(uptime) * time.Second).String())
 			}
+			if cbState, ok := status["cb_state"].(string); ok && cbState != "closed" {
+				fmt.Fprintf(os.Stderr, "  Circuit Breaker: %s", cbState)
+				if failures, ok := status["cb_failures"].(float64); ok {
+					fmt.Fprintf(os.Stderr, " (%d failures)", int(failures))
+				}
+				fmt.Fprintln(os.Stderr)
+			}
 		}
 	}
 
