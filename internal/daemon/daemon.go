@@ -18,6 +18,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"gopkg.in/natefinch/lumberjack.v2"
 
 	"github.com/murilloimparavel/gowa-cli/internal/msgstore"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
@@ -64,13 +65,13 @@ func Start(paths *Paths) (int, error) {
 	// Ensure log directory exists
 	os.MkdirAll(filepath.Dir(paths.Log), 0700)
 
-	// Open log file
+	// Open log file for spawned process stdout/stderr
 	logFile, err := os.OpenFile(paths.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return 0, fmt.Errorf("opening log file: %w", err)
 	}
 
-	// Spawn daemon process
+	// Spawn daemon process (log rotation handled inside RunForeground via lumberjack)
 	exe, err := os.Executable()
 	if err != nil {
 		logFile.Close()
@@ -152,6 +153,18 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		return fmt.Errorf("writing PID: %w", err)
 	}
 	defer os.Remove(paths.PID)
+
+	// Set up log rotation (5MB max, 3 backups)
+	logWriter := &lumberjack.Logger{
+		Filename:   paths.Log,
+		MaxSize:    5, // MB
+		MaxBackups: 3,
+	}
+	defer logWriter.Close()
+
+	// Configure slog to write to rotating log file
+	logHandler := slog.NewJSONHandler(logWriter, &slog.HandlerOptions{Level: slog.LevelInfo})
+	slog.SetDefault(slog.New(logHandler))
 
 	slog.Info("daemon starting", "pid", os.Getpid())
 
