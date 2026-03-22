@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 
@@ -234,12 +236,254 @@ func (d *Daemon) registerEventHandlers() {
 			"sender", evt.Info.Sender.String(),
 			"id", evt.Info.ID,
 		)
+
+		chatJID := evt.Info.Chat.String()
+		senderJID := evt.Info.Sender.String()
+		msgType := detectMsgType(evt.Message)
+		text := extractMsgText(evt.Message)
+		replyTo := extractReplyTo(evt.Message)
+
+		// Save message
+		msg := &msgstore.Message{
+			ID:        string(evt.Info.ID),
+			ChatJID:   chatJID,
+			SenderJID: senderJID,
+			Timestamp: evt.Info.Timestamp.Unix(),
+			Type:      msgType,
+			Text:      text,
+			MediaType: evt.Info.MediaType,
+			IsFromMe:  evt.Info.IsFromMe,
+			ReplyTo:   replyTo,
+		}
+		if err := d.store.SaveMessage(msg); err != nil {
+			slog.Error("failed to save message", "id", evt.Info.ID, "error", err)
+		}
+
+		// Upsert chat with last message info
+		preview := text
+		if len(preview) > 100 {
+			preview = preview[:100]
+		}
+		chat := &msgstore.Chat{
+			JID:             chatJID,
+			Name:            evt.Info.PushName,
+			IsGroup:         evt.Info.IsGroup,
+			LastMsgTimestamp: evt.Info.Timestamp.Unix(),
+			LastMsgPreview:  preview,
+		}
+		if err := d.store.UpsertChat(chat); err != nil {
+			slog.Error("failed to upsert chat", "jid", chatJID, "error", err)
+		}
+
+		// Increment unread for messages NOT from me
+		if !evt.Info.IsFromMe {
+			if err := d.store.IncrementUnread(chatJID); err != nil {
+				slog.Error("failed to increment unread", "jid", chatJID, "error", err)
+			}
+		}
+
+		// Upsert contact with sender push name
+		if evt.Info.PushName != "" {
+			contact := &msgstore.Contact{
+				JID:      senderJID,
+				PushName: evt.Info.PushName,
+			}
+			if err := d.store.UpsertContact(contact); err != nil {
+				slog.Error("failed to upsert contact", "jid", senderJID, "error", err)
+			}
+		}
+	})
+
+	// Handle history sync — persist synced messages via same path
+	d.wa.OnHistorySync(func(evt *events.HistorySync) {
+		data := evt.Data
+		conversations := data.GetConversations()
+		slog.Info("history sync received",
+			"type", data.GetSyncType(),
+			"conversations", len(conversations),
+		)
+
+		for _, conv := range conversations {
+			chatJID := conv.GetID()
+			isGroup := strings.HasSuffix(chatJID, "@g.us")
+			name := conv.GetName()
+			if name == "" {
+				name = conv.GetDisplayName()
+			}
+
+			// Upsert chat
+			chat := &msgstore.Chat{
+				JID:             chatJID,
+				Name:            name,
+				IsGroup:         isGroup,
+				LastMsgTimestamp: int64(conv.GetLastMsgTimestamp()),
+				UnreadCount:     int(conv.GetUnreadCount()),
+				Archived:        conv.GetArchived(),
+				Pinned:          conv.GetPinned() > 0,
+				MutedUntil:      int64(conv.GetMuteEndTime()),
+			}
+			if err := d.store.UpsertChat(chat); err != nil {
+				slog.Error("failed to upsert chat from history", "jid", chatJID, "error", err)
+				continue
+			}
+
+			// Save messages from history
+			for _, hsMsg := range conv.GetMessages() {
+				webMsg := hsMsg.GetMessage()
+				if webMsg == nil {
+					continue
+				}
+				key := webMsg.GetKey()
+				if key == nil {
+					continue
+				}
+				waMsg := webMsg.GetMessage()
+
+				senderJID := key.GetRemoteJID()
+				if isGroup && key.GetParticipant() != "" {
+					senderJID = key.GetParticipant()
+				}
+				if webMsg.GetParticipant() != "" {
+					senderJID = webMsg.GetParticipant()
+				}
+
+				msg := &msgstore.Message{
+					ID:        key.GetID(),
+					ChatJID:   chatJID,
+					SenderJID: senderJID,
+					Timestamp: int64(webMsg.GetMessageTimestamp()),
+					IsFromMe:  key.GetFromMe(),
+					Type:      detectMsgType(waMsg),
+					Text:      extractMsgText(waMsg),
+					ReplyTo:   extractReplyTo(waMsg),
+				}
+				if err := d.store.SaveMessage(msg); err != nil {
+					slog.Error("failed to save history message", "id", key.GetID(), "error", err)
+				}
+			}
+
+			// Update last message preview from newest message
+			if msgs := conv.GetMessages(); len(msgs) > 0 {
+				// Messages come newest-first typically
+				for _, hsMsg := range msgs {
+					webMsg := hsMsg.GetMessage()
+					if webMsg == nil || webMsg.GetMessage() == nil {
+						continue
+					}
+					text := extractMsgText(webMsg.GetMessage())
+					if text != "" {
+						if len(text) > 100 {
+							text = text[:100]
+						}
+						chat.LastMsgPreview = text
+						_ = d.store.UpsertChat(chat)
+						break
+					}
+				}
+			}
+		}
+
+		// Save push names from history sync
+		for _, pn := range data.GetPushnames() {
+			if pn.GetID() != "" && pn.GetPushname() != "" {
+				contact := &msgstore.Contact{
+					JID:      pn.GetID(),
+					PushName: pn.GetPushname(),
+				}
+				if err := d.store.UpsertContact(contact); err != nil {
+					slog.Error("failed to upsert contact from history", "jid", pn.GetID(), "error", err)
+				}
+			}
+		}
+
+		slog.Info("history sync processed", "conversations", len(conversations))
 	})
 
 	// Handle disconnect
 	d.wa.OnDisconnect(func(evt *events.Disconnected) {
 		slog.Warn("WhatsApp disconnected")
 	})
+}
+
+// detectMsgType determines the message type from a waE2E.Message.
+func detectMsgType(msg *waE2E.Message) string {
+	if msg == nil {
+		return "unknown"
+	}
+	switch {
+	case msg.GetConversation() != "" || msg.GetExtendedTextMessage() != nil:
+		return "text"
+	case msg.GetImageMessage() != nil:
+		return "image"
+	case msg.GetVideoMessage() != nil:
+		return "video"
+	case msg.GetAudioMessage() != nil:
+		return "audio"
+	case msg.GetDocumentMessage() != nil:
+		return "document"
+	case msg.GetStickerMessage() != nil:
+		return "sticker"
+	case msg.GetContactMessage() != nil:
+		return "contact"
+	case msg.GetLocationMessage() != nil:
+		return "location"
+	default:
+		return "unknown"
+	}
+}
+
+// extractMsgText extracts human-readable text from a waE2E.Message.
+func extractMsgText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if msg.GetConversation() != "" {
+		return msg.GetConversation()
+	}
+	if ext := msg.GetExtendedTextMessage(); ext != nil {
+		return ext.GetText()
+	}
+	if img := msg.GetImageMessage(); img != nil {
+		return img.GetCaption()
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		return vid.GetCaption()
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		if doc.GetTitle() != "" {
+			return doc.GetTitle()
+		}
+		return doc.GetFileName()
+	}
+	return ""
+}
+
+// extractReplyTo extracts the quoted message stanza ID if the message is a reply.
+func extractReplyTo(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if ext := msg.GetExtendedTextMessage(); ext != nil {
+		if ci := ext.GetContextInfo(); ci != nil {
+			return ci.GetStanzaID()
+		}
+	}
+	if img := msg.GetImageMessage(); img != nil {
+		if ci := img.GetContextInfo(); ci != nil {
+			return ci.GetStanzaID()
+		}
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		if ci := vid.GetContextInfo(); ci != nil {
+			return ci.GetStanzaID()
+		}
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		if ci := doc.GetContextInfo(); ci != nil {
+			return ci.GetStanzaID()
+		}
+	}
+	return ""
 }
 
 func (d *Daemon) registerHandlers() {
