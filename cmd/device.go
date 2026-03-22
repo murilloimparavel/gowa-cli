@@ -11,7 +11,10 @@ import (
 var deviceCmd = &cobra.Command{
 	Use:   "device",
 	Short: "Manage WhatsApp device",
-	Long:  "Check device status and set the default device ID.",
+	Long: `Check your WhatsApp device connection status and set the default device ID.
+
+Requires the daemon to be running (gowa daemon start). Use 'gowa pair' first
+to link your WhatsApp account if you haven't already.`,
 }
 
 var deviceStatusCmd = &cobra.Command{

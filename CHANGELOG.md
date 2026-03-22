@@ -7,6 +7,35 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-03-21
+
+### Added
+- Embedded WhatsApp engine (whatsmeow) — no more Docker/REST dependency
+- `gowa pair` command — QR code or phone number pairing
+- `gowa daemon start|stop|status|logs` — background daemon management
+- `gowa logout` command — clean WhatsApp unlink + session cleanup
+- Local SQLite message store (`messages.db`)
+- Circuit breaker for WhatsApp connection
+- Token-based authentication for daemon Unix socket
+- Structured JSON logging for daemon
+
+### Changed
+- Architecture: single binary with embedded WhatsApp (was REST API wrapper)
+- `chat list` and `chat messages` now use daemon RPC (was REST API)
+- `device status` now uses daemon RPC (was REST API)
+- Error type moved from `internal/client` to `internal/clierr`
+- Go minimum version: 1.25 (was 1.24)
+
+### Removed
+- REST API dependency (Docker, GOWA server no longer needed)
+- `gowa auth login|status|logout` commands
+- `gowa api` raw API escape hatch
+- `gowa device list` and `gowa device login` (replaced by `gowa pair`)
+- HTTP client (`internal/client/`)
+- Basic auth handler (`internal/auth/`)
+- REST services (`internal/service/{send,device,chat}.go`)
+- Config keys: `api_url`, `username`, `password`
+
 ## [0.3.0] - 2026-03-19
 
 ### Added
@@ -61,7 +90,8 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Output formatters: JSON, table, quiet
 - Colored terminal output with `--no-color` option
 
-[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/murilloimparavel/gowa-cli/releases/tag/v0.1.0
