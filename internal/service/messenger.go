@@ -6,13 +6,18 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
 
-// Messenger is the unified interface for sending WhatsApp messages
-// across all modes (daemon, REST API, on-demand).
+// SendResult holds the outcome of a send operation.
+type SendResult struct {
+	MessageID string `json:"message_id"`
+	Status    string `json:"status"`
+}
+
+// Messenger is the unified interface for sending WhatsApp messages.
 type Messenger interface {
 	SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error)
 	SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error)
@@ -56,7 +61,7 @@ func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo str
 	})
 	if err != nil {
 		m.logAudit("send_text", to, "error", err)
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  fmt.Sprintf("Daemon send failed: %s", err),
@@ -81,7 +86,7 @@ func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption s
 	})
 	if err != nil {
 		m.logAudit("send_image", to, "error", err)
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  fmt.Sprintf("Daemon send failed: %s", err),
@@ -105,7 +110,7 @@ func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*S
 	})
 	if err != nil {
 		m.logAudit("send_file", to, "error", err)
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  fmt.Sprintf("Daemon send failed: %s", err),
@@ -126,7 +131,7 @@ func (m *DaemonMessenger) Close() error { return nil }
 
 func parseDaemonResult(resp *daemon.RPCResponse) (*SendResult, error) {
 	if resp.Error != nil {
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  resp.Error.Message,
@@ -145,27 +150,3 @@ func parseDaemonResult(resp *daemon.RPCResponse) (*SendResult, error) {
 	}
 	return &result, nil
 }
-
-// RESTMessenger wraps the existing SendService for REST API mode.
-type RESTMessenger struct {
-	svc *SendService
-}
-
-// NewRESTMessenger creates a messenger that uses the GOWA REST API.
-func NewRESTMessenger(c *client.Client) *RESTMessenger {
-	return &RESTMessenger{svc: NewSendService(c)}
-}
-
-func (m *RESTMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
-	return m.svc.Text(to, message, replyTo)
-}
-
-func (m *RESTMessenger) SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error) {
-	return m.svc.Image(to, filePath, caption)
-}
-
-func (m *RESTMessenger) SendFile(ctx context.Context, to, filePath string) (*SendResult, error) {
-	return m.svc.File(to, filePath)
-}
-
-func (m *RESTMessenger) Close() error { return nil }

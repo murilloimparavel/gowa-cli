@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 )
 
@@ -68,7 +68,7 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 
 	idleTimeout, err := time.ParseDuration(idleStr)
 	if err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  fmt.Sprintf("Invalid idle-timeout: %s", idleStr),
@@ -87,7 +87,7 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(os.Stderr, "Daemon already running (PID: %d)\n", pid)
 			return nil
 		}
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "general",
 			Code:     1,
 			Message:  err.Error(),
@@ -106,7 +106,7 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := daemon.Stop(paths); err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "general",
 			Code:     1,
 			Message:  err.Error(),
@@ -196,7 +196,7 @@ func runDaemonLogs(cmd *cobra.Command, args []string) error {
 
 	f, err := os.Open(paths.Log)
 	if err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "general",
 			Code:     1,
 			Message:  "No daemon log file found",

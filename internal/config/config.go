@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	DefaultAPIURL  = "http://localhost:3000"
 	DefaultOutput  = "table"
 	configFileName = "config"
 	configFileType = "yaml"
@@ -22,9 +21,6 @@ type Config struct {
 func New() (*Config, error) {
 	v := viper.New()
 
-	v.SetDefault("api_url", DefaultAPIURL)
-	v.SetDefault("username", "")
-	v.SetDefault("password", "")
 	v.SetDefault("device_id", "")
 	v.SetDefault("output", DefaultOutput)
 	v.SetDefault("risk_accepted", false)
@@ -51,9 +47,6 @@ func New() (*Config, error) {
 	return &Config{v: v}, nil
 }
 
-func (c *Config) APIUrl() string      { return c.v.GetString("api_url") }
-func (c *Config) Username() string    { return c.v.GetString("username") }
-func (c *Config) Password() string    { return c.v.GetString("password") }
 func (c *Config) DeviceID() string    { return c.v.GetString("device_id") }
 func (c *Config) OutputFormat() string { return c.v.GetString("output") }
 func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }

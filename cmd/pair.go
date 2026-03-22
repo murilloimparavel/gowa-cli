@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	waLog "go.mau.fi/whatsmeow/util/log"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
 
@@ -23,11 +23,25 @@ var pairCmd = &cobra.Command{
 	Short: "Pair WhatsApp account via QR code or phone number",
 	Long: `Pair your WhatsApp account with the CLI. Uses QR code by default.
 
+This command must be run in an interactive terminal (not via scripts or agents).
+The QR code is displayed directly in the terminal for you to scan.
+
+For AI agents / Claude Code: instruct the user to run this command in a
+separate terminal, then use 'gowa daemon start' and 'gowa send' normally.
+
 Examples:
-  gowa pair                           # Scan QR code
+  gowa pair                           # Scan QR code in terminal
   gowa pair --phone +5511999999999    # Use phone number pairing code
-  gowa pair --qr-file /tmp/qr.png     # Also save QR as PNG
-  gowa pair --force                   # Re-pair even if already paired`,
+  gowa pair --qr-file /tmp/qr.png     # Also save QR as PNG file
+  gowa pair --force                   # Re-pair even if already paired
+
+Agent integration:
+  # Step 1: User runs in their terminal
+  gowa pair
+
+  # Step 2: After paired, agent can use normally
+  gowa daemon start
+  gowa send text --to 5511999999999 "Hello" --accept-risk --json`,
 	RunE: runPair,
 }
 
@@ -47,7 +61,7 @@ func runPair(cmd *cobra.Command, args []string) error {
 	// Determine session DB path
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "general",
 			Code:     1,
 			Message:  "Cannot determine home directory",
@@ -85,7 +99,7 @@ func runPair(cmd *cobra.Command, args []string) error {
 
 	// Force re-pair: logout first
 	if !waClient.NeedsPairing() && force {
-		waClient.UnderlyingClient().Logout(context.Background())
+		waClient.Logout(context.Background())
 		waClient.Close()
 
 		// Re-create client after logout
@@ -110,7 +124,7 @@ func pairWithQR(ctx context.Context, waClient *whatsapp.WaClient, qrFile string,
 
 	// Connect AFTER GetQRChannel
 	if err := waClient.UnderlyingClient().Connect(); err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  fmt.Sprintf("Failed to connect: %s", err),
@@ -168,7 +182,7 @@ func pairWithQR(ctx context.Context, waClient *whatsapp.WaClient, qrFile string,
 			return nil
 
 		case "timeout":
-			return &client.CLIError{
+			return &clierr.CLIError{
 				Type:     "general",
 				Code:     1,
 				Message:  "QR pairing timed out after ~160 seconds",
@@ -178,7 +192,7 @@ func pairWithQR(ctx context.Context, waClient *whatsapp.WaClient, qrFile string,
 		default:
 			// Error events
 			if evt.Error != nil {
-				return &client.CLIError{
+				return &clierr.CLIError{
 					Type:     "whatsapp_error",
 					Code:     5,
 					Message:  fmt.Sprintf("Pairing error: %s", evt.Event),
@@ -189,7 +203,7 @@ func pairWithQR(ctx context.Context, waClient *whatsapp.WaClient, qrFile string,
 		}
 	}
 
-	return &client.CLIError{
+	return &clierr.CLIError{
 		Type:     "general",
 		Code:     1,
 		Message:  "QR channel closed unexpectedly",
@@ -210,7 +224,7 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 	}
 
 	if err := waClient.UnderlyingClient().Connect(); err != nil {
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "whatsapp_error",
 			Code:     5,
 			Message:  fmt.Sprintf("Failed to connect: %s", err),
@@ -271,7 +285,7 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 					}
 					return nil
 				}
-				return &client.CLIError{
+				return &clierr.CLIError{
 					Type:     "general",
 					Code:     1,
 					Message:  "Pairing channel closed without confirmation",
@@ -294,7 +308,7 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 			}
 
 		case <-timeout.C:
-			return &client.CLIError{
+			return &clierr.CLIError{
 				Type:     "general",
 				Code:     1,
 				Message:  "Phone pairing timed out after 120 seconds",

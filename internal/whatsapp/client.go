@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -62,7 +64,7 @@ func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
 		return nil, wrapError("creating session directory", err)
 	}
 
-	connStr := fmt.Sprintf("file:%s?_foreign_keys=on&_pragma=busy_timeout%%3D10000", dbPath)
+	connStr := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)", dbPath)
 	container, err := sqlstore.New(context.Background(), "sqlite", connStr, log.Sub("SQLStore"))
 	if err != nil {
 		return nil, wrapError("opening session database", err)
@@ -73,8 +75,18 @@ func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
 		return nil, wrapError("getting device store", err)
 	}
 
+	// Set device identity — appears in WhatsApp "Linked Devices" list
+	store.DeviceProps.Os = proto.String("GOWA CLI")
+	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
+
 	client := whatsmeow.NewClient(deviceStore, log.Sub("Client"))
-	client.EnableAutoReconnect = false // we manage reconnection ourselves
+	client.EnableAutoReconnect = true // whatsmeow handles reconnect with exponential backoff
+
+	// Set PushName — required before SendPresence works
+	// Without this, whatsmeow fails with "can't send presence without PushName set"
+	if deviceStore.PushName == "" {
+		deviceStore.PushName = "GOWA CLI"
+	}
 
 	// Set file permissions on session.db (0600)
 	if _, statErr := os.Stat(dbPath); statErr == nil {
@@ -316,6 +328,12 @@ func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 			handler(dc)
 		}
 	})
+}
+
+// Logout sends the WhatsApp unlink IQ to the server, disconnecting this
+// linked device. The context controls the timeout.
+func (w *WaClient) Logout(ctx context.Context) error {
+	return w.client.Logout(ctx)
 }
 
 // Close disconnects and closes the session database. Implements io.Closer.

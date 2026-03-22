@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"go.mau.fi/whatsmeow"
 )
 
@@ -15,13 +15,13 @@ import (
 //   - ErrNotConnected, ErrMessageTimedOut → 5 (server/connection error)
 //   - ErrQRStoreContainsID, ErrBroadcastListUnsupported, ErrRecipientADJID → 2 (usage error)
 //   - unknown errors → 1 (general)
-func wrapError(operation string, err error) *client.CLIError {
+func wrapError(operation string, err error) *clierr.CLIError {
 	if err == nil {
 		return nil
 	}
 
 	// If already a CLIError, return as-is
-	if cliErr, ok := err.(*client.CLIError); ok {
+	if cliErr, ok := err.(*clierr.CLIError); ok {
 		return cliErr
 	}
 
@@ -29,7 +29,7 @@ func wrapError(operation string, err error) *client.CLIError {
 	switch {
 	// Session expired — need to re-pair
 	case errors.Is(err, whatsmeow.ErrNotLoggedIn):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "auth_error",
 			Code:     7,
 			Message:  fmt.Sprintf("WhatsApp session expired (%s): %s", operation, err.Error()),
@@ -37,7 +37,7 @@ func wrapError(operation string, err error) *client.CLIError {
 			Original: err,
 		}
 	case errors.Is(err, whatsmeow.ErrNoSession):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "auth_error",
 			Code:     7,
 			Message:  fmt.Sprintf("WhatsApp session not found (%s): %s", operation, err.Error()),
@@ -47,7 +47,7 @@ func wrapError(operation string, err error) *client.CLIError {
 
 	// Connection / server errors
 	case errors.Is(err, whatsmeow.ErrNotConnected):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "connection_error",
 			Code:     5,
 			Message:  fmt.Sprintf("WhatsApp not connected (%s): %s", operation, err.Error()),
@@ -55,7 +55,7 @@ func wrapError(operation string, err error) *client.CLIError {
 			Original: err,
 		}
 	case errors.Is(err, whatsmeow.ErrMessageTimedOut):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "server_error",
 			Code:     5,
 			Message:  fmt.Sprintf("WhatsApp message timed out (%s): %s", operation, err.Error()),
@@ -65,7 +65,7 @@ func wrapError(operation string, err error) *client.CLIError {
 
 	// Usage errors — bad input or unsupported operation
 	case errors.Is(err, whatsmeow.ErrQRStoreContainsID):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),
@@ -73,7 +73,7 @@ func wrapError(operation string, err error) *client.CLIError {
 			Original: err,
 		}
 	case errors.Is(err, whatsmeow.ErrBroadcastListUnsupported):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),
@@ -81,7 +81,7 @@ func wrapError(operation string, err error) *client.CLIError {
 			Original: err,
 		}
 	case errors.Is(err, whatsmeow.ErrRecipientADJID):
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),
@@ -91,7 +91,7 @@ func wrapError(operation string, err error) *client.CLIError {
 
 	// Default — unknown error
 	default:
-		return &client.CLIError{
+		return &clierr.CLIError{
 			Type:     "general",
 			Code:     1,
 			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),

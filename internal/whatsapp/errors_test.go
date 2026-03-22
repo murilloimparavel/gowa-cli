@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"go.mau.fi/whatsmeow"
 )
 
@@ -17,7 +17,7 @@ func TestWrapError_NilError(t *testing.T) {
 }
 
 func TestWrapError_CLIErrorPassthrough(t *testing.T) {
-	original := &client.CLIError{
+	original := &clierr.CLIError{
 		Type:    "auth_error",
 		Code:    3,
 		Message: "not authenticated",
