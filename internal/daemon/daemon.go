@@ -534,6 +534,7 @@ func (d *Daemon) registerEventHandlers() {
 				}
 			default:
 				d.connStatus.Store(ConnStatusReconnecting)
+				d.cb.RecordFailure()
 			}
 
 		case *events.KeepAliveTimeout:

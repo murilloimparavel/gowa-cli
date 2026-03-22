@@ -29,12 +29,6 @@
       "description": "Disable colored output"
     },
     {
-      "name": "--accept-risk",
-      "type": "bool",
-      "default": false,
-      "description": "Accept risks of using unofficial WhatsApp API (required for send operations)"
-    },
-    {
       "name": "--timeout",
       "type": "string",
       "default": "30s",
@@ -52,8 +46,30 @@
   "commands": [
     {
       "name": "pair",
-      "description": "Pair this CLI with a WhatsApp account via QR code. One-time interactive setup — displays a QR code in the terminal that must be scanned with WhatsApp on your phone. Session is stored locally in ~/.config/gowa/session.db.",
-      "flags": [],
+      "description": "Pair this CLI with a WhatsApp account via QR code or phone number. One-time interactive setup — displays a QR code in the terminal that must be scanned with WhatsApp on your phone. Session is stored locally in ~/.config/gowa/session.db.",
+      "flags": [
+        {
+          "name": "--phone",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Pair via phone number instead of QR code (e.g., +5511999999999)"
+        },
+        {
+          "name": "--qr-file",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Save QR code as PNG to this file path"
+        },
+        {
+          "name": "--force",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Force re-pair even if already paired"
+        }
+      ],
       "examples": [
         "gowa pair"
       ],
@@ -75,11 +91,19 @@
           "required": false,
           "default": false,
           "description": "Run in foreground instead of daemonizing (useful for debugging)"
+        },
+        {
+          "name": "--idle-timeout",
+          "type": "string",
+          "required": false,
+          "default": "30m",
+          "description": "Idle timeout before auto-shutdown (Go duration format, 0 to disable)"
         }
       ],
       "examples": [
         "gowa daemon start",
-        "gowa daemon start --foreground"
+        "gowa daemon start --foreground",
+        "gowa daemon start --idle-timeout 1h"
       ],
       "exit_codes": [0, 1, 7],
       "output_fields": ["status", "pid"],
@@ -111,7 +135,7 @@
         "gowa daemon status --json"
       ],
       "exit_codes": [0, 1],
-      "output_fields": ["running", "pid", "whatsapp_connected", "connection_status", "uptime_seconds", "cb_state", "cb_failures", "mode"],
+      "output_fields": ["running", "pid", "whatsapp_connected", "connection_status", "uptime_seconds", "cb_state", "cb_failures", "mode", "last_activity", "idle_timeout_remaining"],
       "side_effects": [],
       "idempotent": true,
       "requires_auth": false,
@@ -119,26 +143,10 @@
     },
     {
       "name": "daemon logs",
-      "description": "Show daemon log output. Follows logs in real-time by default.",
-      "flags": [
-        {
-          "name": "--lines",
-          "type": "int",
-          "required": false,
-          "default": 50,
-          "description": "Number of log lines to show"
-        },
-        {
-          "name": "--follow",
-          "type": "bool",
-          "required": false,
-          "default": true,
-          "description": "Follow log output in real-time"
-        }
-      ],
+      "description": "Show last 50 lines of daemon log output.",
+      "flags": [],
       "examples": [
-        "gowa daemon logs",
-        "gowa daemon logs --lines 100 --follow=false"
+        "gowa daemon logs"
       ],
       "exit_codes": [0, 1],
       "output_fields": [],
@@ -214,6 +222,13 @@
           "required": false,
           "default": "",
           "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
+        },
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk (required for first send; persists to config)"
         }
       ],
       "examples": [
@@ -268,6 +283,13 @@
           "required": false,
           "default": "",
           "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
+        },
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk (required for first send; persists to config)"
         }
       ],
       "examples": [
@@ -312,6 +334,13 @@
           "required": false,
           "default": "",
           "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
+        },
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk (required for first send; persists to config)"
         }
       ],
       "examples": [
@@ -400,7 +429,7 @@
         "gowa chat messages 5511999999999 --limit 50 --since 2024-01-01T00:00:00Z",
         "gowa chat messages GROUP_JID --json"
       ],
-      "exit_codes": [0, 1, 4, 5, 7],
+      "exit_codes": [0, 1, 5, 7],
       "output_fields": ["id", "from", "type", "text", "status"],
       "side_effects": [],
       "idempotent": true,
@@ -536,7 +565,7 @@
           "type": "bool",
           "required": false,
           "default": false,
-          "description": "Also remove config, state, audit log, and message store"
+          "description": "Also delete messages.db (message store)"
         }
       ],
       "examples": [
@@ -545,7 +574,7 @@
       ],
       "exit_codes": [0, 1],
       "output_fields": ["status"],
-      "side_effects": ["removes session.db", "stops daemon if running", "optionally removes all config/state files"],
+      "side_effects": ["stops daemon if running", "sends WhatsApp unlink request", "removes session.db", "resets state.json", "with --purge also removes messages.db"],
       "idempotent": true,
       "requires_auth": false,
       "requires_daemon": false

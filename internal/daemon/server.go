@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -255,6 +256,7 @@ func recoverPanic(label string) {
 		slog.Error("panic recovered in goroutine",
 			"label", label,
 			"panic", r,
+			"stack", string(debug.Stack()),
 		)
 	}
 }

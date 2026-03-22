@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -130,7 +131,23 @@ func CheckAndRecordSend(statePath string) error {
 		state.MessagesSent = []string{}
 	} else {
 		if err := json.Unmarshal(data, &state); err != nil {
-			return fmt.Errorf("parsing state file: %w", err)
+			// State file is corrupted — auto-recover like LoadState does
+			slog.Warn("state file corrupted in CheckAndRecordSend, resetting to empty state",
+				"path", statePath,
+				"error", err,
+			)
+			corruptedPath := statePath + ".corrupted"
+			_ = os.Rename(statePath, corruptedPath)
+
+			auditPath := filepath.Join(filepath.Dir(statePath), "audit.log")
+			LogSendOperationTo(auditPath, AuditEntry{
+				Timestamp:    time.Now().UTC().Format(time.RFC3339),
+				Operation:    "state_corruption_recovery",
+				Result:       "auto_reset",
+				ErrorMessage: fmt.Sprintf("corrupted state renamed to %s: %v", corruptedPath, err),
+			})
+
+			state.MessagesSent = []string{}
 		}
 		if state.MessagesSent == nil {
 			state.MessagesSent = []string{}
