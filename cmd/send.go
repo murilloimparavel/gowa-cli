@@ -13,6 +13,7 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
+	"github.com/murilloimparavel/gowa-cli/internal/config"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
@@ -85,11 +86,16 @@ func readRecipientsFile(path string) ([]string, error) {
 	return phones, nil
 }
 
-// validateRecipients validates all phone numbers and returns an error on the first invalid one.
+// validateRecipients validates all phone numbers and returns a CLIError on the first invalid one.
 func validateRecipients(phones []string) error {
 	for i, phone := range phones {
 		if err := safety.ValidatePhone(phone); err != nil {
-			return fmt.Errorf("recipient #%d: %w", i+1, err)
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  fmt.Sprintf("recipient #%d: %s", i+1, err.Error()),
+				Recovery: "Use E.164 format without '+': e.g., 5511999999999",
+			}
 		}
 	}
 	return nil
@@ -112,7 +118,12 @@ func checkToFlags(cmd *cobra.Command) ([]string, error) {
 	}
 
 	if to == "" && toFile == "" {
-		return nil, fmt.Errorf("--to or --to-file flag is required")
+		return nil, &clierr.CLIError{
+			Type:     "usage_error",
+			Code:     2,
+			Message:  "--to or --to-file flag is required",
+			Recovery: "Use --to for a single recipient or --to-file for batch sending",
+		}
 	}
 
 	if toFile != "" {
@@ -151,11 +162,21 @@ preview without actually sending. Supports batch sending with --to-file.`,
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 		if dryRun {
-			// Dry-run only needs formatter, not daemon
+			// Dry-run only needs formatter and config, not daemon
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
 			runCtx.Formatter = output.New(format, os.Stdout)
+
+			// Initialize config so checkAcceptRisk can read risk_accepted
+			if runCtx.Config == nil {
+				cfg, err := config.New()
+				if err != nil {
+					return fmt.Errorf("loading config: %w", err)
+				}
+				runCtx.Config = cfg
+			}
+
 			return checkAcceptRisk(cmd)
 		}
 
@@ -196,7 +217,12 @@ var sendTextCmd = &cobra.Command{
 		// If no args provided, try reading from stdin
 		if message == "" {
 			if isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd()) {
-				return fmt.Errorf("Provide message as argument or pipe via stdin")
+				return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "Provide message as argument or pipe via stdin",
+				Recovery: "Usage: gowa send text --to PHONE 'message' or echo 'message' | gowa send text --to PHONE",
+			}
 			}
 			data, err := io.ReadAll(io.LimitReader(os.Stdin, 64*1024))
 			if err != nil {
@@ -206,7 +232,12 @@ var sendTextCmd = &cobra.Command{
 		}
 
 		if message == "" {
-			return fmt.Errorf("message text is required")
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "message text is required",
+				Recovery: "Provide a non-empty message as argument or pipe via stdin",
+			}
 		}
 
 		// Dry-run: preview without sending
@@ -308,7 +339,12 @@ var sendImageCmd = &cobra.Command{
 		}
 
 		if file == "" {
-			return fmt.Errorf("--file flag is required")
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--file flag is required",
+				Recovery: "Provide an image file path: gowa send image --to PHONE --file photo.jpg",
+			}
 		}
 
 		// Validate all recipients
@@ -424,7 +460,12 @@ var sendFileCmd = &cobra.Command{
 		}
 
 		if file == "" {
-			return fmt.Errorf("--file flag is required")
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--file flag is required",
+				Recovery: "Provide a file path: gowa send file --to PHONE --file report.pdf",
+			}
 		}
 
 		// Validate all recipients

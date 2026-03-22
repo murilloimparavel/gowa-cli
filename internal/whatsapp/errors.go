@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"go.mau.fi/whatsmeow"
@@ -86,6 +87,16 @@ func wrapError(operation string, err error) *clierr.CLIError {
 			Code:     2,
 			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),
 			Recovery: "Invalid recipient JID. Use a user JID without device part (e.g., 5511999999999@s.whatsapp.net)",
+			Original: err,
+		}
+
+	// "no LID found" — upstream whatsmeow issue after fresh pairing
+	case strings.Contains(err.Error(), "no LID found"):
+		return &clierr.CLIError{
+			Type:     "whatsapp_error",
+			Code:     5,
+			Message:  fmt.Sprintf("WhatsApp error (%s): %s", operation, err.Error()),
+			Recovery: "This may happen after fresh pairing. Wait 2-3 minutes for WhatsApp to sync, then retry. If persistent, restart daemon with 'gowa daemon stop && gowa daemon start'.",
 			Original: err,
 		}
 
