@@ -13,7 +13,10 @@ import (
 var chatCmd = &cobra.Command{
 	Use:   "chat",
 	Short: "Manage conversations",
-	Long:  "List chats, retrieve message history via the daemon.",
+	Long: `List chats and retrieve message history from your WhatsApp account.
+
+Requires the daemon to be running (gowa daemon start). The daemon maintains
+the WhatsApp connection in the background and serves chat data over local RPC.`,
 }
 
 var chatListCmd = &cobra.Command{

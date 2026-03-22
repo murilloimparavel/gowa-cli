@@ -1,7 +1,7 @@
 {
   "name": "gowa",
-  "version": "0.2.0",
-  "description": "WhatsApp CLI powered by GOWA REST API",
+  "version": "0.3.0",
+  "description": "WhatsApp CLI with embedded connection via whatsmeow daemon (no external server required)",
   "module": "github.com/murilloimparavel/gowa-cli",
   "global_flags": [
     {
@@ -23,12 +23,6 @@
       "description": "Device JID override"
     },
     {
-      "name": "--api-url",
-      "type": "string",
-      "default": "",
-      "description": "GOWA server URL override"
-    },
-    {
       "name": "--no-color",
       "type": "bool",
       "default": false,
@@ -44,120 +38,133 @@
       "name": "--timeout",
       "type": "string",
       "default": "30s",
-      "description": "HTTP request timeout (Go duration format, e.g. 10s, 1m)"
+      "description": "Request timeout (Go duration format, e.g. 10s, 1m)"
     }
   ],
   "exit_codes": {
     "0": "Success",
-    "1": "General error or parse error",
-    "2": "Usage error, bad input, or conflict (HTTP 400/409)",
-    "3": "Authentication error (HTTP 401/403)",
-    "4": "Resource not found (HTTP 404)",
-    "5": "Server error or connection error (HTTP 500+)",
-    "6": "Rate limited (HTTP 429)"
+    "1": "General error, parse error, or daemon not running",
+    "2": "Usage error, bad input, or conflict",
+    "5": "Server error, connection error, or WhatsApp error",
+    "6": "Rate limited",
+    "7": "Session expired (need re-pair)"
   },
   "commands": [
     {
-      "name": "auth login",
-      "description": "Authenticate with GOWA server. Saves credentials to config file. Supports interactive mode (prompts when TTY detected) or non-interactive via flags.",
+      "name": "pair",
+      "description": "Pair this CLI with a WhatsApp account via QR code. One-time interactive setup — displays a QR code in the terminal that must be scanned with WhatsApp on your phone. Session is stored locally in ~/.config/gowa/session.db.",
+      "flags": [],
+      "examples": [
+        "gowa pair"
+      ],
+      "exit_codes": [0, 1, 2, 5],
+      "output_fields": ["status", "device_jid"],
+      "side_effects": ["creates ~/.config/gowa/session.db with WhatsApp session", "writes device_id to ~/.config/gowa/config.yaml"],
+      "idempotent": false,
+      "requires_auth": false,
+      "requires_daemon": false,
+      "interactive": true
+    },
+    {
+      "name": "daemon start",
+      "description": "Start the background daemon that maintains the WhatsApp WebSocket connection. The daemon listens on a Unix socket for RPC calls from other commands. Must be paired first (gowa pair).",
       "flags": [
         {
-          "name": "--url",
-          "type": "string",
+          "name": "--foreground",
+          "type": "bool",
           "required": false,
-          "default": "",
-          "description": "GOWA server URL"
-        },
-        {
-          "name": "--username",
-          "type": "string",
-          "required": false,
-          "default": "",
-          "description": "Basic auth username (required, prompted interactively if omitted in TTY)"
-        },
-        {
-          "name": "--password",
-          "type": "string",
-          "required": false,
-          "default": "",
-          "description": "Basic auth password (required, prompted interactively if omitted in TTY)"
+          "default": false,
+          "description": "Run in foreground instead of daemonizing (useful for debugging)"
         }
       ],
       "examples": [
-        "gowa auth login --url http://localhost:3000 --username admin --password secret",
-        "gowa auth login"
+        "gowa daemon start",
+        "gowa daemon start --foreground"
       ],
-      "exit_codes": [0, 1, 3, 5],
-      "output_fields": ["status", "api_url", "device_count", "config_path"],
-      "side_effects": ["writes ~/.config/gowa/config.yaml with credentials"],
+      "exit_codes": [0, 1, 7],
+      "output_fields": ["status", "pid"],
+      "side_effects": ["starts background process", "creates PID file", "opens Unix socket"],
       "idempotent": true,
-      "requires_auth": false
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
-      "name": "auth status",
-      "description": "Show current authentication status including connection test, device count, and config path.",
+      "name": "daemon stop",
+      "description": "Stop the running daemon gracefully.",
       "flags": [],
       "examples": [
-        "gowa auth status",
-        "gowa auth status --json"
-      ],
-      "exit_codes": [0, 1, 5],
-      "output_fields": ["api_url", "authenticated", "username", "connected", "device_count", "default_device", "config_path"],
-      "side_effects": [],
-      "idempotent": true,
-      "requires_auth": true
-    },
-    {
-      "name": "auth logout",
-      "description": "Remove stored credentials (username and password) from config file.",
-      "flags": [],
-      "examples": [
-        "gowa auth logout"
+        "gowa daemon stop"
       ],
       "exit_codes": [0, 1],
       "output_fields": ["status"],
-      "side_effects": ["clears username and password in ~/.config/gowa/config.yaml"],
+      "side_effects": ["stops background process", "removes PID file", "closes Unix socket"],
       "idempotent": true,
-      "requires_auth": false
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
-      "name": "device list",
-      "description": "List all registered WhatsApp devices.",
+      "name": "daemon status",
+      "description": "Check if the daemon is running and show connection status.",
       "flags": [],
       "examples": [
-        "gowa device list",
-        "gowa device list --json"
+        "gowa daemon status",
+        "gowa daemon status --json"
       ],
-      "exit_codes": [0, 1, 3, 5],
-      "output_fields": ["id", "status", "phone", "name"],
+      "exit_codes": [0, 1],
+      "output_fields": ["running", "pid", "connected", "uptime"],
       "side_effects": [],
       "idempotent": true,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
-      "name": "device status",
-      "description": "Check connection status for a specific device. Uses default device if no argument provided.",
-      "flags": [],
-      "args": [
+      "name": "daemon logs",
+      "description": "Show daemon log output. Follows logs in real-time by default.",
+      "flags": [
         {
-          "name": "device-id",
+          "name": "--lines",
+          "type": "int",
           "required": false,
-          "description": "Device JID (optional, uses default device if omitted)"
+          "default": 50,
+          "description": "Number of log lines to show"
+        },
+        {
+          "name": "--follow",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Follow log output in real-time"
         }
       ],
       "examples": [
-        "gowa device status",
-        "gowa device status 628xxx@s.whatsapp.net"
+        "gowa daemon logs",
+        "gowa daemon logs --lines 100 --follow=false"
       ],
-      "exit_codes": [0, 1, 3, 4, 5],
-      "output_fields": ["varies — raw API response fields for the device"],
+      "exit_codes": [0, 1],
+      "output_fields": [],
       "side_effects": [],
       "idempotent": true,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": false
+    },
+    {
+      "name": "device status",
+      "description": "Check connection status for the paired device. Requires daemon running.",
+      "flags": [],
+      "examples": [
+        "gowa device status",
+        "gowa device status --json"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["device_jid", "connected", "battery", "platform"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
       "name": "device use",
-      "description": "Set the default device JID for all subsequent commands.",
+      "description": "Set the default device JID (for multi-device scenarios).",
       "flags": [],
       "args": [
         {
@@ -173,32 +180,12 @@
       "output_fields": ["device_id", "status"],
       "side_effects": ["writes device_id to ~/.config/gowa/config.yaml"],
       "idempotent": true,
-      "requires_auth": false
-    },
-    {
-      "name": "device login",
-      "description": "Initiate QR code login for a device.",
-      "flags": [],
-      "args": [
-        {
-          "name": "device-id",
-          "required": true,
-          "description": "Device ID to login"
-        }
-      ],
-      "examples": [
-        "gowa device login 628xxx",
-        "gowa device login 628xxx --json"
-      ],
-      "exit_codes": [0, 1, 3, 5],
-      "output_fields": ["varies — raw API response with QR code data"],
-      "side_effects": ["triggers QR code generation on server"],
-      "idempotent": false,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
       "name": "send text",
-      "description": "Send a text message via WhatsApp. Message can be provided as argument or piped via stdin (max 64KB). Requires --accept-risk or risk_accepted in config.",
+      "description": "Send a text message via WhatsApp through the daemon. Message can be provided as argument or piped via stdin (max 64KB). Requires --accept-risk or risk_accepted in config. Requires daemon running.",
       "flags": [
         {
           "name": "--to",
@@ -226,24 +213,26 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "Write output to file instead of stdout"
+          "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
         }
       ],
       "examples": [
         "gowa send text --to 5511999999999 \"Hello World\"",
         "gowa send text --to 5511999999999 \"Reply\" --reply MSG_ID",
         "echo \"piped message\" | gowa send text --to 5511999999999",
-        "gowa send text --to 5511999999999 \"Test\" --dry-run"
+        "gowa send text --to 5511999999999 \"Test\" --dry-run",
+        "gowa send text --to-file contacts.txt \"Hello from batch\""
       ],
-      "exit_codes": [0, 1, 2, 3, 5, 6],
+      "exit_codes": [0, 1, 2, 5, 6, 7],
       "output_fields": ["message_id", "status"],
-      "side_effects": ["sends WhatsApp message", "writes to audit log", "updates rate limit state"],
+      "side_effects": ["sends WhatsApp message via daemon RPC", "writes to audit log", "updates rate limit state"],
       "idempotent": false,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
       "name": "send image",
-      "description": "Send an image via WhatsApp with optional caption. Requires --accept-risk or risk_accepted in config.",
+      "description": "Send an image via WhatsApp with optional caption through the daemon. Requires --accept-risk or risk_accepted in config. Requires daemon running.",
       "flags": [
         {
           "name": "--to",
@@ -278,22 +267,23 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "Write output to file instead of stdout"
+          "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
         }
       ],
       "examples": [
         "gowa send image --to 5511999999999 --file photo.jpg",
         "gowa send image --to 5511999999999 --file photo.jpg --caption \"Look at this!\""
       ],
-      "exit_codes": [0, 1, 2, 3, 5, 6],
+      "exit_codes": [0, 1, 2, 5, 6, 7],
       "output_fields": ["message_id", "status"],
-      "side_effects": ["sends WhatsApp image message", "writes to audit log", "updates rate limit state"],
+      "side_effects": ["sends WhatsApp image message via daemon RPC", "writes to audit log", "updates rate limit state"],
       "idempotent": false,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
       "name": "send file",
-      "description": "Send a document/file via WhatsApp. Requires --accept-risk or risk_accepted in config.",
+      "description": "Send a document/file via WhatsApp through the daemon. Requires --accept-risk or risk_accepted in config. Requires daemon running.",
       "flags": [
         {
           "name": "--to",
@@ -321,21 +311,22 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "Write output to file instead of stdout"
+          "description": "Batch send to phones listed in a file (one per line, 2s delay between sends)"
         }
       ],
       "examples": [
         "gowa send file --to 5511999999999 --file report.pdf"
       ],
-      "exit_codes": [0, 1, 2, 3, 5, 6],
+      "exit_codes": [0, 1, 2, 5, 6, 7],
       "output_fields": ["message_id", "status"],
-      "side_effects": ["sends WhatsApp file message", "writes to audit log", "updates rate limit state"],
+      "side_effects": ["sends WhatsApp file message via daemon RPC", "writes to audit log", "updates rate limit state"],
       "idempotent": false,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
       "name": "chat list",
-      "description": "List WhatsApp conversations with optional search filter.",
+      "description": "List WhatsApp conversations with optional search filter. Requires daemon running.",
       "flags": [
         {
           "name": "--limit",
@@ -357,15 +348,16 @@
         "gowa chat list --limit 20 --search \"john\"",
         "gowa chat list --json"
       ],
-      "exit_codes": [0, 1, 3, 5],
+      "exit_codes": [0, 1, 5, 7],
       "output_fields": ["jid", "name", "last_message", "unread_count"],
       "side_effects": [],
       "idempotent": true,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
       "name": "chat messages",
-      "description": "Get messages from a specific chat. Supports date range filtering and text search.",
+      "description": "Get messages from a specific chat via daemon RPC. Supports date range filtering and text search. Requires daemon running.",
       "flags": [
         {
           "name": "--limit",
@@ -408,62 +400,35 @@
         "gowa chat messages 5511999999999 --limit 50 --since 2024-01-01T00:00:00Z",
         "gowa chat messages GROUP_JID --json"
       ],
-      "exit_codes": [0, 1, 3, 4, 5],
+      "exit_codes": [0, 1, 4, 5, 7],
       "output_fields": ["id", "from", "type", "text", "status"],
       "side_effects": [],
       "idempotent": true,
-      "requires_auth": true
+      "requires_auth": false,
+      "requires_daemon": true
     },
     {
-      "name": "api",
-      "description": "Direct GOWA API access (escape hatch). Make raw HTTP requests to any GOWA server endpoint. POST /send/* endpoints require --accept-risk.",
+      "name": "logout",
+      "description": "Unlink WhatsApp session and clean up local data. Optionally purge all local state with --purge.",
       "flags": [
         {
-          "name": "--field",
-          "type": "string[]",
+          "name": "--purge",
+          "type": "bool",
           "required": false,
-          "default": [],
-          "description": "Request body field as key=value (repeatable, builds JSON object)"
-        },
-        {
-          "name": "--query",
-          "type": "string[]",
-          "required": false,
-          "default": [],
-          "description": "Query parameter as key=value (repeatable, appended to URL)"
-        },
-        {
-          "name": "--input",
-          "type": "string",
-          "required": false,
-          "default": "",
-          "description": "Read request body from file (use - for stdin)"
-        }
-      ],
-      "args": [
-        {
-          "name": "method",
-          "required": true,
-          "description": "HTTP method (GET, POST, PUT, DELETE, PATCH)"
-        },
-        {
-          "name": "path",
-          "required": true,
-          "description": "API path (e.g. /devices, /send/message)"
+          "default": false,
+          "description": "Also remove config, state, audit log, and message store"
         }
       ],
       "examples": [
-        "gowa api GET /devices",
-        "gowa api GET /chats --query limit=10",
-        "gowa api POST /send/message --field phone=5511999 --field message=\"Hello\"",
-        "gowa api DELETE /devices/123",
-        "cat body.json | gowa api POST /send/message --input -"
+        "gowa logout",
+        "gowa logout --purge"
       ],
-      "exit_codes": [0, 1, 2, 3, 4, 5, 6],
-      "output_fields": ["varies — raw API JSON response"],
-      "side_effects": ["depends on the API endpoint called"],
-      "idempotent": false,
-      "requires_auth": true
+      "exit_codes": [0, 1],
+      "output_fields": ["status"],
+      "side_effects": ["removes session.db", "stops daemon if running", "optionally removes all config/state files"],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
       "name": "completion",
@@ -487,7 +452,8 @@
       "output_fields": [],
       "side_effects": ["outputs shell script to stdout"],
       "idempotent": true,
-      "requires_auth": false
+      "requires_auth": false,
+      "requires_daemon": false
     },
     {
       "name": "version",
@@ -501,25 +467,11 @@
       "output_fields": ["cli_version", "commit", "build_date"],
       "side_effects": [],
       "idempotent": true,
-      "requires_auth": false
+      "requires_auth": false,
+      "requires_daemon": false
     }
   ],
   "environment_variables": [
-    {
-      "name": "GOWA_API_URL",
-      "description": "GOWA server URL",
-      "default": "http://localhost:3000"
-    },
-    {
-      "name": "GOWA_USERNAME",
-      "description": "Basic auth username",
-      "default": ""
-    },
-    {
-      "name": "GOWA_PASSWORD",
-      "description": "Basic auth password",
-      "default": ""
-    },
     {
       "name": "GOWA_DEVICE_ID",
       "description": "Default device JID",
@@ -529,6 +481,16 @@
       "name": "GOWA_OUTPUT",
       "description": "Default output format (table, json, quiet)",
       "default": "table"
+    },
+    {
+      "name": "GOWA_RISK_ACCEPTED",
+      "description": "Skip risk acknowledgment warning for send operations (for CI/CD)",
+      "default": "false"
+    },
+    {
+      "name": "GOWA_TIMEOUT",
+      "description": "Request timeout (Go duration format)",
+      "default": "30s"
     }
   ],
   "config_file": {
@@ -536,24 +498,6 @@
     "format": "yaml",
     "permissions": "0600",
     "fields": [
-      {
-        "name": "api_url",
-        "type": "string",
-        "default": "http://localhost:3000",
-        "description": "GOWA server URL"
-      },
-      {
-        "name": "username",
-        "type": "string",
-        "default": "",
-        "description": "Basic auth username"
-      },
-      {
-        "name": "password",
-        "type": "string",
-        "default": "",
-        "description": "Basic auth password"
-      },
       {
         "name": "device_id",
         "type": "string",
@@ -571,10 +515,26 @@
         "type": "bool",
         "default": false,
         "description": "Skip risk acknowledgment warning for send operations"
+      },
+      {
+        "name": "timeout",
+        "type": "string",
+        "default": "30s",
+        "description": "Request timeout"
       }
     ]
   },
   "state_files": {
+    "session_db": {
+      "path": "~/.config/gowa/session.db",
+      "description": "SQLite database with WhatsApp session (created by gowa pair)",
+      "permissions": "0600"
+    },
+    "messages_db": {
+      "path": "~/.config/gowa/messages.db",
+      "description": "SQLite message store for chat history",
+      "permissions": "0600"
+    },
     "rate_limit_state": {
       "path": "~/.config/gowa/state.json",
       "description": "Rate limit tracking with message timestamps",
@@ -599,7 +559,8 @@
     "requires_risk_acceptance": true,
     "risk_acceptance_methods": [
       "--accept-risk flag on any command",
-      "risk_accepted: true in ~/.config/gowa/config.yaml"
+      "risk_accepted: true in ~/.config/gowa/config.yaml",
+      "GOWA_RISK_ACCEPTED=true environment variable"
     ],
     "audit_log": "~/.config/gowa/audit.log",
     "input_validation": {

@@ -142,7 +142,11 @@ func randomBatchDelay() time.Duration {
 var sendCmd = &cobra.Command{
 	Use:   "send",
 	Short: "Send messages (text, media, files)",
-	Long:  "Send text messages, images, and files via WhatsApp.",
+	Long: `Send text messages, images, and files via WhatsApp.
+
+Requires the daemon to be running (gowa daemon start) and risk acknowledgment
+(--accept-risk flag or 'risk_accepted: true' in config). Use --dry-run to
+preview without actually sending. Supports batch sending with --to-file.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// Cobra does NOT chain PersistentPreRunE — must call parent explicitly
 		if rootCmd.PersistentPreRunE != nil {
