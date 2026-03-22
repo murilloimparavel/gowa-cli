@@ -1,6 +1,7 @@
 package msgstore
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -30,7 +31,7 @@ func TestSaveMessage_Insert(t *testing.T) {
 		t.Fatalf("SaveMessage: %v", err)
 	}
 
-	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, 0)
+	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, MessageFilter{})
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestSaveMessage_Idempotent(t *testing.T) {
 		t.Fatalf("SaveMessage (2nd): %v", err)
 	}
 
-	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, 0)
+	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, MessageFilter{})
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestSaveMessage_UpsertEnrichesData(t *testing.T) {
 		t.Fatalf("SaveMessage (2nd): %v", err)
 	}
 
-	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, 0)
+	msgs, err := store.GetMessages("5511999999999@s.whatsapp.net", 10, MessageFilter{})
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -144,7 +145,7 @@ func TestGetMessages_Pagination(t *testing.T) {
 	}
 
 	// Get first page (newest)
-	msgs, err := store.GetMessages("chat@s.whatsapp.net", 3, 0)
+	msgs, err := store.GetMessages("chat@s.whatsapp.net", 3, MessageFilter{})
 	if err != nil {
 		t.Fatalf("GetMessages: %v", err)
 	}
@@ -153,12 +154,61 @@ func TestGetMessages_Pagination(t *testing.T) {
 	}
 
 	// Get second page (before oldest of first page)
-	msgs2, err := store.GetMessages("chat@s.whatsapp.net", 3, msgs[len(msgs)-1].Timestamp)
+	msgs2, err := store.GetMessages("chat@s.whatsapp.net", 3, MessageFilter{Before: msgs[len(msgs)-1].Timestamp})
 	if err != nil {
 		t.Fatalf("GetMessages page 2: %v", err)
 	}
 	if len(msgs2) != 2 {
 		t.Fatalf("expected 2, got %d", len(msgs2))
+	}
+}
+
+func TestGetMessages_SinceUntilSearch(t *testing.T) {
+	store := newTestStore(t)
+	ensureChat(t, store, "chat@s.whatsapp.net")
+
+	for i := 0; i < 5; i++ {
+		store.SaveMessage(&Message{
+			ID: fmt.Sprintf("ts-%d", i), ChatJID: "chat@s.whatsapp.net",
+			SenderJID: "sender@s.whatsapp.net", Timestamp: int64(1710000000 + i*3600),
+			Type: "text", Text: fmt.Sprintf("message %d", i),
+		})
+	}
+
+	// Test since (after)
+	msgs, err := store.GetMessages("chat@s.whatsapp.net", 10, MessageFilter{After: 1710003600})
+	if err != nil {
+		t.Fatalf("GetMessages with since: %v", err)
+	}
+	if len(msgs) != 3 {
+		t.Errorf("since filter: expected 3 messages after ts 1710003600, got %d", len(msgs))
+	}
+
+	// Test until
+	msgs, err = store.GetMessages("chat@s.whatsapp.net", 10, MessageFilter{Until: 1710007200})
+	if err != nil {
+		t.Fatalf("GetMessages with until: %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Errorf("until filter: expected 2 messages before ts 1710007200, got %d", len(msgs))
+	}
+
+	// Test since + until (range)
+	msgs, err = store.GetMessages("chat@s.whatsapp.net", 10, MessageFilter{After: 1710000000, Until: 1710010800})
+	if err != nil {
+		t.Fatalf("GetMessages with since+until: %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Errorf("range filter: expected 2 messages, got %d", len(msgs))
+	}
+
+	// Test search
+	msgs, err = store.GetMessages("chat@s.whatsapp.net", 10, MessageFilter{Search: "message 3"})
+	if err != nil {
+		t.Fatalf("GetMessages with search: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Errorf("search filter: expected 1 message, got %d", len(msgs))
 	}
 }
 

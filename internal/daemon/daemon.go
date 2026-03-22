@@ -666,12 +666,37 @@ func (d *Daemon) registerHandlers() {
 			JID    string `json:"jid"`
 			Limit  int    `json:"limit"`
 			Before int64  `json:"before"`
+			Since  string `json:"since"`
+			Until  string `json:"until"`
+			Search string `json:"search"`
 		}
 		json.Unmarshal(params, &p)
 		if p.JID == "" {
 			return nil, fmt.Errorf("jid is required")
 		}
-		return d.store.GetMessages(p.JID, p.Limit, p.Before)
+
+		filter := msgstore.MessageFilter{
+			Before: p.Before,
+			Search: p.Search,
+		}
+
+		// Parse RFC3339 since/until to Unix timestamps
+		if p.Since != "" {
+			t, err := time.Parse(time.RFC3339, p.Since)
+			if err != nil {
+				return nil, fmt.Errorf("invalid since format (use RFC3339): %w", err)
+			}
+			filter.After = t.Unix()
+		}
+		if p.Until != "" {
+			t, err := time.Parse(time.RFC3339, p.Until)
+			if err != nil {
+				return nil, fmt.Errorf("invalid until format (use RFC3339): %w", err)
+			}
+			filter.Until = t.Unix()
+		}
+
+		return d.store.GetMessages(p.JID, p.Limit, filter)
 	})
 
 	d.server.Register("chat.unread", func(params json.RawMessage) (interface{}, error) {

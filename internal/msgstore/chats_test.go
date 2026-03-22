@@ -99,7 +99,7 @@ func TestMarkChatRead(t *testing.T) {
 		t.Errorf("UnreadCount = %d, want 0", chats[0].UnreadCount)
 	}
 
-	msgs, _ := store.GetMessages(chatJID, 10, 0)
+	msgs, _ := store.GetMessages(chatJID, 10, MessageFilter{})
 	if len(msgs) > 0 && !msgs[0].IsRead {
 		t.Error("message should be marked as read")
 	}
