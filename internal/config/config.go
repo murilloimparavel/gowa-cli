@@ -88,10 +88,6 @@ func (c *Config) ConfigPath() string {
 	return filepath.Join(dir, configFileName+"."+configFileType)
 }
 
-func (c *Config) BindFlag(key, flag string) {
-	c.v.Set(key, flag)
-}
-
 func configPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

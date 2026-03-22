@@ -1,7 +1,11 @@
 # Binary
 gowa
+gowa-cli
 gowa.exe
 dist/
+
+# Dev artifacts (Ralph loop, PRDs, progress logs)
+.dev-archive/
 
 # Coverage
 coverage.out
@@ -24,3 +28,4 @@ __debug_bin*
 # Runtime state (user-specific, not project files)
 # ~/.config/gowa/state.json
 # ~/.config/gowa/audit.log
+docs/session-handoffs/

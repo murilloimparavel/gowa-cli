@@ -5,9 +5,14 @@ import (
 	"runtime/debug"
 )
 
-// safeGo runs fn in a goroutine with panic recovery.
+// SafeGo runs fn in a goroutine with panic recovery.
 // Prevents whatsmeow event handler panics (e.g., issue #964 nil SenderChainKey)
-// from crashing the entire process.
+// from crashing the entire process. Exported for use by daemon package.
+func SafeGo(fn func()) {
+	safeGo(fn)
+}
+
+// safeGo is the internal implementation.
 func safeGo(fn func()) {
 	go func() {
 		defer func() {

@@ -50,33 +50,45 @@ func (s *MsgStore) SaveMessage(msg *Message) error {
 	return nil
 }
 
+// MessageFilter holds optional filter parameters for GetMessages.
+type MessageFilter struct {
+	Before int64  // cursor pagination: messages before this timestamp
+	After  int64  // since filter: messages after this timestamp
+	Until  int64  // until filter: messages before this timestamp (different from cursor)
+	Search string // text content filter
+}
+
 // GetMessages returns messages for a chat, ordered by timestamp DESC.
-// If before > 0, only messages before that timestamp are returned (for pagination).
-func (s *MsgStore) GetMessages(chatJID string, limit int, before int64) ([]*Message, error) {
+// Filter fields are optional — zero values are ignored.
+func (s *MsgStore) GetMessages(chatJID string, limit int, filter MessageFilter) ([]*Message, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 
-	var rows *sql.Rows
-	var err error
+	query := `SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to FROM messages WHERE chat_jid = ?`
+	args := []interface{}{chatJID}
 
-	if before > 0 {
-		rows, err = s.db.Query(`
-			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to
-			FROM messages
-			WHERE chat_jid = ? AND timestamp < ?
-			ORDER BY timestamp DESC
-			LIMIT ?
-		`, chatJID, before, limit)
-	} else {
-		rows, err = s.db.Query(`
-			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to
-			FROM messages
-			WHERE chat_jid = ?
-			ORDER BY timestamp DESC
-			LIMIT ?
-		`, chatJID, limit)
+	if filter.Before > 0 {
+		query += ` AND timestamp < ?`
+		args = append(args, filter.Before)
 	}
+	if filter.After > 0 {
+		query += ` AND timestamp > ?`
+		args = append(args, filter.After)
+	}
+	if filter.Until > 0 {
+		query += ` AND timestamp < ?`
+		args = append(args, filter.Until)
+	}
+	if filter.Search != "" {
+		query += ` AND text LIKE ?`
+		args = append(args, "%"+filter.Search+"%")
+	}
+
+	query += ` ORDER BY timestamp DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying messages: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,7 +49,8 @@ type Server struct {
 	listener    net.Listener
 	handlers    map[string]Handler
 	mu          sync.RWMutex
-	lastActive  atomic.Value // time.Time
+	wg          sync.WaitGroup // tracks in-flight RPC handlers
+	lastActive  atomic.Value   // time.Time
 	idleTimeout time.Duration
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -107,9 +109,12 @@ func (s *Server) Register(method string, handler Handler) {
 
 // Serve starts accepting connections. Blocks until context is cancelled.
 func (s *Server) Serve() error {
-	// Start idle timeout checker
+	// Start idle timeout checker (with panic recovery)
 	if s.idleTimeout > 0 {
-		go s.idleChecker()
+		go func() {
+			defer recoverPanic("idleChecker")
+			s.idleChecker()
+		}()
 	}
 
 	for {
@@ -123,14 +128,34 @@ func (s *Server) Serve() error {
 				continue
 			}
 		}
-		go s.handleConn(conn)
+		s.wg.Add(1)
+		go func(c net.Conn) {
+			defer s.wg.Done()
+			defer recoverPanic("handleConn")
+			s.handleConn(c)
+		}(conn)
 	}
 }
 
 // Shutdown gracefully stops the server.
+// Stops accepting new connections, waits up to 5 seconds for in-flight handlers to complete.
 func (s *Server) Shutdown() {
 	s.cancel()
 	s.listener.Close()
+
+	// Wait for in-flight handlers with timeout
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		slog.Info("all RPC handlers drained")
+	case <-time.After(5 * time.Second):
+		slog.Warn("timed out waiting for RPC handlers to drain")
+	}
+
 	os.Remove(s.sockPath)
 }
 
@@ -222,6 +247,17 @@ func (s *Server) idleChecker() {
 		case <-s.ctx.Done():
 			return
 		}
+	}
+}
+
+// recoverPanic logs panics with stack trace and allows the daemon to continue.
+func recoverPanic(label string) {
+	if r := recover(); r != nil {
+		slog.Error("panic recovered in goroutine",
+			"label", label,
+			"panic", r,
+			"stack", string(debug.Stack()),
+		)
 	}
 }
 

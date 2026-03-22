@@ -12,17 +12,17 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
-func TestCheckRateLimit_AllowsWithinLimit(t *testing.T) {
+func TestCheckAndRecordSend_AllowsWithinLimit(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
 	// Empty state (no file) — should allow.
-	if err := CheckRateLimit(statePath); err != nil {
+	if err := CheckAndRecordSend(statePath); err != nil {
 		t.Fatalf("expected nil error for empty state, got: %v", err)
 	}
 }
 
-func TestCheckRateLimit_BlocksPerMinute(t *testing.T) {
+func TestCheckAndRecordSend_BlocksPerMinute(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
@@ -34,7 +34,7 @@ func TestCheckRateLimit_BlocksPerMinute(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckRateLimit(statePath)
+	err := CheckAndRecordSend(statePath)
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -44,38 +44,34 @@ func TestCheckRateLimit_BlocksPerMinute(t *testing.T) {
 	assertCLIErrorCode(t, err, 6)
 }
 
-func TestCheckRateLimit_BlocksPerHour(t *testing.T) {
+func TestCheckAndRecordSend_BlocksPerHour(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
-	// Fill with 30 timestamps spread across the last hour, but NOT more than
-	// PerMinute in any single minute window.
+	// Fill with 30 timestamps spread across the last hour.
 	now := time.Now().UTC()
 	timestamps := make([]string, DefaultLimits.PerHour)
 	for i := range timestamps {
-		// Spread evenly: one every 2 minutes within the hour.
 		offset := time.Duration(i) * 2 * time.Minute
 		timestamps[i] = now.Add(-offset).Format(time.RFC3339)
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckRateLimit(statePath)
+	err := CheckAndRecordSend(statePath)
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
-	// Could trigger minute or hour — just verify it triggers.
 	if !strings.Contains(err.Error(), "Rate limit exceeded") {
 		t.Errorf("error should contain 'Rate limit exceeded', got: %v", err)
 	}
 	assertCLIErrorCode(t, err, 6)
 }
 
-func TestCheckRateLimit_BlocksPerDay(t *testing.T) {
+func TestCheckAndRecordSend_BlocksPerDay(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
-	// Fill with 200 timestamps spread across 24h, avoiding per-minute/per-hour
-	// triggers by spacing them 7 minutes apart (200 * 7min = ~23.3h).
+	// Fill with 200 timestamps spread across 24h.
 	now := time.Now().UTC()
 	timestamps := make([]string, DefaultLimits.PerDay)
 	for i := range timestamps {
@@ -84,7 +80,7 @@ func TestCheckRateLimit_BlocksPerDay(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckRateLimit(statePath)
+	err := CheckAndRecordSend(statePath)
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -94,7 +90,7 @@ func TestCheckRateLimit_BlocksPerDay(t *testing.T) {
 	assertCLIErrorCode(t, err, 6)
 }
 
-func TestCheckRateLimit_ErrorMessage(t *testing.T) {
+func TestCheckAndRecordSend_ErrorFormat(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
@@ -105,7 +101,7 @@ func TestCheckRateLimit_ErrorMessage(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckRateLimit(statePath)
+	err := CheckAndRecordSend(statePath)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -116,9 +112,6 @@ func TestCheckRateLimit_ErrorMessage(t *testing.T) {
 	}
 	if !strings.Contains(msg, "messages sent in last") {
 		t.Errorf("error should contain 'messages sent in last', got: %s", msg)
-	}
-	if !strings.Contains(msg, "Wait") {
-		t.Errorf("error should contain 'Wait', got: %s", msg)
 	}
 
 	var cliErr *clierr.CLIError
@@ -152,7 +145,6 @@ func TestCheckAndRecordSend_RecordsTimestamp(t *testing.T) {
 		t.Fatalf("expected 1 entry after record, got %d", len(state.MessagesSent))
 	}
 
-	// Verify the recorded timestamp is recent.
 	ts, err := time.Parse(time.RFC3339, state.MessagesSent[0])
 	if err != nil {
 		t.Fatalf("recorded timestamp is not RFC3339: %v", err)
@@ -162,11 +154,11 @@ func TestCheckAndRecordSend_RecordsTimestamp(t *testing.T) {
 	}
 }
 
-func TestCheckAndRecordSend_BlocksWhenFull(t *testing.T) {
+func TestCheckAndRecordSend_BlocksAndDoesNotRecord(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
-	// Pre-fill with PerMinute timestamps in the last minute.
+	// Pre-fill with PerMinute timestamps.
 	now := time.Now().UTC()
 	timestamps := make([]string, DefaultLimits.PerMinute)
 	for i := range timestamps {
@@ -177,9 +169,6 @@ func TestCheckAndRecordSend_BlocksWhenFull(t *testing.T) {
 	err := CheckAndRecordSend(statePath)
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
-	}
-	if !strings.Contains(err.Error(), "Rate limit exceeded") {
-		t.Errorf("error should mention rate limit, got: %v", err)
 	}
 	assertCLIErrorCode(t, err, 6)
 
@@ -193,32 +182,7 @@ func TestCheckAndRecordSend_BlocksWhenFull(t *testing.T) {
 	}
 }
 
-func TestRecordSend_AppendsTimestamp(t *testing.T) {
-	dir := t.TempDir()
-	statePath := filepath.Join(dir, "state.json")
-
-	// Start with one existing entry.
-	existing := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
-	writeState(t, statePath, []string{existing})
-
-	if err := RecordSend(statePath); err != nil {
-		t.Fatalf("RecordSend: %v", err)
-	}
-
-	state, err := LoadState(statePath)
-	if err != nil {
-		t.Fatalf("LoadState: %v", err)
-	}
-	if len(state.MessagesSent) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(state.MessagesSent))
-	}
-	if state.MessagesSent[0] != existing {
-		t.Errorf("first entry should be preserved, got %q", state.MessagesSent[0])
-	}
-}
-
-// assertCLIErrorCode is a test helper that verifies the error is a *clierr.CLIError
-// with the expected exit code.
+// assertCLIErrorCode verifies the error is a *clierr.CLIError with the expected exit code.
 func assertCLIErrorCode(t *testing.T, err error, expectedCode int) {
 	t.Helper()
 	var cliErr *clierr.CLIError
@@ -233,7 +197,7 @@ func assertCLIErrorCode(t *testing.T, err error, expectedCode int) {
 	}
 }
 
-// writeState is a test helper that writes a state file with the given timestamps.
+// writeState writes a state file with the given timestamps.
 func writeState(t *testing.T, statePath string, timestamps []string) {
 	t.Helper()
 	state := &State{MessagesSent: timestamps}

@@ -53,7 +53,7 @@ func TestLoadState_ValidFile(t *testing.T) {
 	}
 }
 
-func TestLoadState_CorruptedFile(t *testing.T) {
+func TestLoadState_CorruptedFile_AutoRecovers(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
@@ -61,9 +61,18 @@ func TestLoadState_CorruptedFile(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	_, err := LoadState(statePath)
-	if err == nil {
-		t.Fatal("expected error for corrupted JSON, got nil")
+	state, err := LoadState(statePath)
+	if err != nil {
+		t.Fatalf("expected auto-recovery, got error: %v", err)
+	}
+	if len(state.MessagesSent) != 0 {
+		t.Errorf("expected empty state after recovery, got %d entries", len(state.MessagesSent))
+	}
+
+	// Verify corrupted file was renamed
+	corruptedPath := statePath + ".corrupted"
+	if _, err := os.Stat(corruptedPath); os.IsNotExist(err) {
+		t.Error("expected corrupted file to be renamed to .corrupted")
 	}
 }
 

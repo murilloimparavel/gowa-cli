@@ -12,6 +12,7 @@ require (
 	github.com/spf13/viper v1.19.0
 	go.mau.fi/whatsmeow v0.0.0-20260321154921-234105b0ae55
 	google.golang.org/protobuf v1.36.11
+	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	modernc.org/sqlite v1.47.0
 )
 

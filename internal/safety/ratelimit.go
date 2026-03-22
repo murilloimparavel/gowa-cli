@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -33,29 +34,6 @@ type rateLimitResult struct {
 	count       int
 	period      string
 	waitSeconds int
-}
-
-// CheckRateLimit loads persistent state, cleans expired entries, and verifies
-// that sending another message would not exceed any of the default rate limits.
-// It returns nil when sending is allowed, or a descriptive error when a limit
-// is exceeded.  The statePath parameter is exported so tests can point to a
-// custom state file.
-func CheckRateLimit(statePath string) error {
-	state, err := LoadState(statePath)
-	if err != nil {
-		return fmt.Errorf("loading state for rate limit check: %w", err)
-	}
-
-	state.CleanExpiredEntries()
-
-	now := time.Now().UTC()
-
-	result := checkLimits(state, now, DefaultLimits)
-	if result != nil {
-		return rateLimitError(result)
-	}
-
-	return nil
 }
 
 // checkLimits evaluates message counts against the provided limits and returns
@@ -130,7 +108,23 @@ func CheckAndRecordSend(statePath string) error {
 		state.MessagesSent = []string{}
 	} else {
 		if err := json.Unmarshal(data, &state); err != nil {
-			return fmt.Errorf("parsing state file: %w", err)
+			// State file is corrupted — auto-recover like LoadState does
+			slog.Warn("state file corrupted in CheckAndRecordSend, resetting to empty state",
+				"path", statePath,
+				"error", err,
+			)
+			corruptedPath := statePath + ".corrupted"
+			_ = os.Rename(statePath, corruptedPath)
+
+			auditPath := filepath.Join(filepath.Dir(statePath), "audit.log")
+			LogSendOperationTo(auditPath, AuditEntry{
+				Timestamp:    time.Now().UTC().Format(time.RFC3339),
+				Operation:    "state_corruption_recovery",
+				Result:       "auto_reset",
+				ErrorMessage: fmt.Sprintf("corrupted state renamed to %s: %v", corruptedPath, err),
+			})
+
+			state.MessagesSent = []string{}
 		}
 		if state.MessagesSent == nil {
 			state.MessagesSent = []string{}
@@ -188,22 +182,48 @@ func rateLimitError(r *rateLimitResult) *clierr.CLIError {
 	}
 }
 
-// RecordSend appends the current UTC timestamp to the persistent state file.
-// It MUST be called BEFORE the actual HTTP request so that the message is
-// counted even if the request subsequently fails (fail-safe principle).
-// Deprecated: Use CheckAndRecordSend for atomic check+record. Kept for
-// backward compatibility.
-func RecordSend(statePath string) error {
+// RateStatus holds the remaining quota for each time window.
+type RateStatus struct {
+	MinuteRemaining int `json:"minute_remaining"`
+	HourRemaining   int `json:"hour_remaining"`
+	DayRemaining    int `json:"day_remaining"`
+	MinuteLimit     int `json:"minute_limit"`
+	HourLimit       int `json:"hour_limit"`
+	DayLimit        int `json:"day_limit"`
+}
+
+// GetRateStatus returns remaining quotas for each rate limit window.
+func GetRateStatus(statePath string) (*RateStatus, error) {
 	state, err := LoadState(statePath)
 	if err != nil {
-		return fmt.Errorf("loading state for record send: %w", err)
+		return nil, fmt.Errorf("loading state: %w", err)
+	}
+	state.CleanExpiredEntries()
+
+	now := time.Now().UTC()
+
+	countInWindow := func(d time.Duration) int {
+		cutoff := now.Add(-d)
+		count := 0
+		for _, ts := range state.MessagesSent {
+			t, err := time.Parse(time.RFC3339, ts)
+			if err != nil {
+				continue
+			}
+			if !t.Before(cutoff) {
+				count++
+			}
+		}
+		return count
 	}
 
-	state.MessagesSent = append(state.MessagesSent, time.Now().UTC().Format(time.RFC3339))
-
-	if err := SaveState(statePath, state); err != nil {
-		return fmt.Errorf("saving state after record send: %w", err)
-	}
-
-	return nil
+	return &RateStatus{
+		MinuteRemaining: max(0, DefaultLimits.PerMinute-countInWindow(time.Minute)),
+		HourRemaining:   max(0, DefaultLimits.PerHour-countInWindow(time.Hour)),
+		DayRemaining:    max(0, DefaultLimits.PerDay-countInWindow(24*time.Hour)),
+		MinuteLimit:     DefaultLimits.PerMinute,
+		HourLimit:       DefaultLimits.PerHour,
+		DayLimit:        DefaultLimits.PerDay,
+	}, nil
 }
+
