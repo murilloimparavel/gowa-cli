@@ -81,10 +81,16 @@ func runLogout(cmd *cobra.Command, args []string) error {
 				"step": "whatsapp_logout", "status": "skipped", "detail": "not paired",
 			})
 		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 
-			if logoutErr := waClient.Logout(ctx); logoutErr != nil {
+			// Must connect to WhatsApp before sending logout IQ
+			if connErr := waClient.Connect(ctx); connErr != nil {
+				steps = append(steps, map[string]interface{}{
+					"step": "whatsapp_logout", "status": "warning",
+					"detail": fmt.Sprintf("could not connect to send unlink: %s (local session deleted anyway)", connErr),
+				})
+			} else if logoutErr := waClient.Logout(ctx); logoutErr != nil {
 				steps = append(steps, map[string]interface{}{
 					"step": "whatsapp_logout", "status": "warning", "detail": logoutErr.Error(),
 				})
