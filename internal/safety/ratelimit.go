@@ -36,29 +36,6 @@ type rateLimitResult struct {
 	waitSeconds int
 }
 
-// CheckRateLimit loads persistent state, cleans expired entries, and verifies
-// that sending another message would not exceed any of the default rate limits.
-// It returns nil when sending is allowed, or a descriptive error when a limit
-// is exceeded.  The statePath parameter is exported so tests can point to a
-// custom state file.
-func CheckRateLimit(statePath string) error {
-	state, err := LoadState(statePath)
-	if err != nil {
-		return fmt.Errorf("loading state for rate limit check: %w", err)
-	}
-
-	state.CleanExpiredEntries()
-
-	now := time.Now().UTC()
-
-	result := checkLimits(state, now, DefaultLimits)
-	if result != nil {
-		return rateLimitError(result)
-	}
-
-	return nil
-}
-
 // checkLimits evaluates message counts against the provided limits and returns
 // a rateLimitResult if any window is exceeded, or nil if all are within bounds.
 func checkLimits(state *State, now time.Time, limits RateLimits) *rateLimitResult {
@@ -250,22 +227,3 @@ func GetRateStatus(statePath string) (*RateStatus, error) {
 	}, nil
 }
 
-// RecordSend appends the current UTC timestamp to the persistent state file.
-// It MUST be called BEFORE the actual HTTP request so that the message is
-// counted even if the request subsequently fails (fail-safe principle).
-// Deprecated: Use CheckAndRecordSend for atomic check+record. Kept for
-// backward compatibility.
-func RecordSend(statePath string) error {
-	state, err := LoadState(statePath)
-	if err != nil {
-		return fmt.Errorf("loading state for record send: %w", err)
-	}
-
-	state.MessagesSent = append(state.MessagesSent, time.Now().UTC().Format(time.RFC3339))
-
-	if err := SaveState(statePath, state); err != nil {
-		return fmt.Errorf("saving state after record send: %w", err)
-	}
-
-	return nil
-}

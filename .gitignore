@@ -1,7 +1,11 @@
 # Binary
 gowa
+gowa-cli
 gowa.exe
 dist/
+
+# Dev artifacts (Ralph loop, PRDs, progress logs)
+.dev-archive/
 
 # Coverage
 coverage.out

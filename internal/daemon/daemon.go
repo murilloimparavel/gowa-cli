@@ -851,15 +851,4 @@ func (d *Daemon) registerHandlers() {
 		}, nil
 	})
 
-	d.server.Register("message.search", func(params json.RawMessage) (interface{}, error) {
-		var p struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
-		}
-		json.Unmarshal(params, &p)
-		if p.Query == "" {
-			return nil, fmt.Errorf("query is required")
-		}
-		return d.store.SearchMessages(p.Query, p.Limit)
-	})
 }

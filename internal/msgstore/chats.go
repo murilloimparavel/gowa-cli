@@ -120,23 +120,6 @@ func (s *MsgStore) IncrementUnread(chatJID string) error {
 	return nil
 }
 
-// UpdateLastMessage updates the last message preview and timestamp for a chat.
-func (s *MsgStore) UpdateLastMessage(chatJID string, timestamp int64, preview string) error {
-	// Truncate preview to 100 chars
-	if len(preview) > 100 {
-		preview = preview[:100]
-	}
-
-	_, err := s.db.Exec(`
-		UPDATE chats SET last_msg_timestamp = ?, last_msg_preview = ?
-		WHERE jid = ? AND (last_msg_timestamp IS NULL OR ? > last_msg_timestamp)
-	`, timestamp, preview, chatJID, timestamp)
-	if err != nil {
-		return fmt.Errorf("updating last message: %w", err)
-	}
-	return nil
-}
-
 func scanChats(rows *sql.Rows) ([]*Chat, error) {
 	var chats []*Chat
 	for rows.Next() {

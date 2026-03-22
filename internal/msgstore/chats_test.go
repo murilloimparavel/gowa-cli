@@ -121,25 +121,3 @@ func TestIncrementUnread(t *testing.T) {
 	}
 }
 
-func TestUpdateLastMessage(t *testing.T) {
-	store := newTestStore(t)
-	chatJID := "chat@s.whatsapp.net"
-
-	store.UpsertChat(&Chat{JID: chatJID, Name: "Test", LastMsgTimestamp: 100, LastMsgPreview: "old"})
-
-	if err := store.UpdateLastMessage(chatJID, 200, "new message"); err != nil {
-		t.Fatalf("UpdateLastMessage: %v", err)
-	}
-
-	chats, _ := store.GetChats(10)
-	if chats[0].LastMsgPreview != "new message" {
-		t.Errorf("LastMsgPreview = %q, want %q", chats[0].LastMsgPreview, "new message")
-	}
-
-	// Older timestamp should NOT update
-	store.UpdateLastMessage(chatJID, 50, "older")
-	chats, _ = store.GetChats(10)
-	if chats[0].LastMsgPreview != "new message" {
-		t.Errorf("should not update with older timestamp")
-	}
-}
