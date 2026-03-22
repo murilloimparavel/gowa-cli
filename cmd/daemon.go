@@ -63,6 +63,16 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Pre-check: session must exist before spawning daemon
+	if _, statErr := os.Stat(paths.SessionDB); os.IsNotExist(statErr) {
+		return &clierr.CLIError{
+			Type:     "auth_error",
+			Code:     7,
+			Message:  "No WhatsApp session found",
+			Recovery: "Run 'gowa pair' first to link your WhatsApp account",
+		}
+	}
+
 	foreground, _ := cmd.Flags().GetBool("foreground")
 	idleStr, _ := cmd.Flags().GetString("idle-timeout")
 

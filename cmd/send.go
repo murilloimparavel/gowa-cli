@@ -148,6 +148,17 @@ Requires the daemon to be running (gowa daemon start) and risk acknowledgment
 (--accept-risk flag or 'risk_accepted: true' in config). Use --dry-run to
 preview without actually sending. Supports batch sending with --to-file.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if dryRun {
+			// Dry-run only needs formatter, not daemon
+			jsonFlag, _ := cmd.Flags().GetBool("json")
+			quietFlag, _ := cmd.Flags().GetBool("quiet")
+			format := output.AutoDetect(jsonFlag, quietFlag)
+			runCtx.Formatter = output.New(format, os.Stdout)
+			return checkAcceptRisk(cmd)
+		}
+
 		// Cobra does NOT chain PersistentPreRunE — must call parent explicitly
 		if rootCmd.PersistentPreRunE != nil {
 			if err := rootCmd.PersistentPreRunE(cmd, args); err != nil {
