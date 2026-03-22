@@ -133,6 +133,131 @@ var chatMessagesCmd = &cobra.Command{
 	},
 }
 
+var chatUnreadCmd = &cobra.Command{
+	Use:   "unread",
+	Short: "List chats with unread messages",
+	Example: `  gowa chat unread
+  gowa chat unread --json`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		resp, err := runCtx.DaemonClient.Call("chat.unread", nil)
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to list unread chats: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  resp.Error.Message,
+				Recovery: "Check daemon logs with 'gowa daemon logs'",
+			}
+		}
+
+		data, _ := json.Marshal(resp.Result)
+		var chats []map[string]interface{}
+		if err := json.Unmarshal(data, &chats); err != nil {
+			return fmt.Errorf("parsing unread chats: %w", err)
+		}
+
+		return runCtx.Formatter.Format(chats, []output.Column{
+			{Name: "JID", Field: "jid"},
+			{Name: "NAME", Field: "name"},
+			{Name: "LAST MESSAGE", Field: "last_msg_preview"},
+			{Name: "UNREAD", Field: "unread_count"},
+		})
+	},
+}
+
+var chatReadCmd = &cobra.Command{
+	Use:   "read <jid>",
+	Short: "Mark a chat as read",
+	Example: `  gowa chat read 5511999999999
+  gowa chat read 5511999999999@s.whatsapp.net --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		jid := args[0]
+
+		resp, err := runCtx.DaemonClient.Call("chat.read", map[string]interface{}{
+			"jid": jid,
+		})
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to mark chat as read: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  resp.Error.Message,
+				Recovery: "Check daemon logs with 'gowa daemon logs'",
+			}
+		}
+
+		return runCtx.Formatter.FormatSingle(map[string]interface{}{
+			"jid":    jid,
+			"status": "read",
+		})
+	},
+}
+
+var chatSearchCmd = &cobra.Command{
+	Use:   "search <query>",
+	Short: "Search messages across all chats",
+	Example: `  gowa chat search "meeting"
+  gowa chat search "invoice" --limit 10 --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		query := args[0]
+		limit, _ := cmd.Flags().GetInt("limit")
+
+		resp, err := runCtx.DaemonClient.Call("chat.search", map[string]interface{}{
+			"query": query,
+			"limit": limit,
+		})
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to search messages: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  resp.Error.Message,
+				Recovery: "Check daemon logs with 'gowa daemon logs'",
+			}
+		}
+
+		data, _ := json.Marshal(resp.Result)
+		var messages []map[string]interface{}
+		if err := json.Unmarshal(data, &messages); err != nil {
+			return fmt.Errorf("parsing search results: %w", err)
+		}
+
+		return runCtx.Formatter.Format(messages, []output.Column{
+			{Name: "ID", Field: "id"},
+			{Name: "CHAT", Field: "chat_jid"},
+			{Name: "FROM", Field: "sender_jid"},
+			{Name: "TEXT", Field: "text"},
+			{Name: "TIME", Field: "timestamp"},
+		})
+	},
+}
+
 func init() {
 	chatListCmd.Flags().Int("limit", 25, "Maximum number of chats")
 	chatListCmd.Flags().String("search", "", "Search filter")
@@ -142,7 +267,12 @@ func init() {
 	chatMessagesCmd.Flags().String("until", "", "End date (RFC3339)")
 	chatMessagesCmd.Flags().String("search", "", "Search in message text")
 
+	chatSearchCmd.Flags().Int("limit", 50, "Maximum number of results")
+
 	chatCmd.AddCommand(chatListCmd)
 	chatCmd.AddCommand(chatMessagesCmd)
+	chatCmd.AddCommand(chatUnreadCmd)
+	chatCmd.AddCommand(chatReadCmd)
+	chatCmd.AddCommand(chatSearchCmd)
 	rootCmd.AddCommand(chatCmd)
 }
