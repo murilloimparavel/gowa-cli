@@ -13,9 +13,21 @@ import (
 var phoneRegex = regexp.MustCompile(`^\d{10,15}(@s\.whatsapp\.net)?$`)
 
 // ValidatePhone checks that phone is a valid E.164 number or WhatsApp JID.
+// Accepts optional + prefix, spaces, and dashes which are stripped before validation.
 func ValidatePhone(phone string) error {
-	if !phoneRegex.MatchString(phone) {
-		return fmt.Errorf("invalid phone number %q: expected 10-15 digits (e.g. 5511999999999) or JID (e.g. 5511999999999@s.whatsapp.net)", phone)
+	// Strip +, spaces, and dashes — keep only digits and @ for JID suffix
+	cleaned := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		if r == '@' || r == '.' {
+			return r
+		}
+		return -1 // strip
+	}, phone)
+
+	if !phoneRegex.MatchString(cleaned) {
+		return fmt.Errorf("invalid phone number %q: expected 10-15 digits (e.g. 5511999999999 or +55 11 99999-9999) or JID (e.g. 5511999999999@s.whatsapp.net)", phone)
 	}
 	return nil
 }

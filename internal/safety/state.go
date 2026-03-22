@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,7 +46,24 @@ func LoadState(statePath string) (*State, error) {
 
 	var state State
 	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("parsing state file: %w", err)
+		// State file is corrupted — rename to .corrupted and reset
+		slog.Warn("state file corrupted, resetting to empty state",
+			"path", statePath,
+			"error", err,
+		)
+		corruptedPath := statePath + ".corrupted"
+		_ = os.Rename(statePath, corruptedPath)
+
+		// Log corruption event to audit log
+		auditPath := filepath.Join(filepath.Dir(statePath), "audit.log")
+		LogSendOperationTo(auditPath, AuditEntry{
+			Timestamp:    time.Now().UTC().Format(time.RFC3339),
+			Operation:    "state_corruption_recovery",
+			Result:       "auto_reset",
+			ErrorMessage: fmt.Sprintf("corrupted state renamed to %s: %v", corruptedPath, err),
+		})
+
+		return &State{MessagesSent: []string{}}, nil
 	}
 
 	if state.MessagesSent == nil {
@@ -76,9 +94,21 @@ func SaveState(statePath string, state *State) error {
 	}
 
 	tmpFile := statePath + ".tmp"
-	if err := os.WriteFile(tmpFile, data, 0600); err != nil {
+	f, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmpFile)
 		return fmt.Errorf("writing temp file: %w", err)
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmpFile)
+		return fmt.Errorf("syncing temp file: %w", err)
+	}
+	f.Close()
 
 	if err := os.Rename(tmpFile, statePath); err != nil {
 		os.Remove(tmpFile) // best-effort cleanup
