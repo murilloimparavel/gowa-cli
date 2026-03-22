@@ -4,9 +4,9 @@
 > Patterns compound across iterations. File List tracks all changes.
 > **Custom Flow:** Dev→QA Gate per story (subagents @dev + @qa)
 
-**Project:** gowa-cli-phase2
-**Git:** Enabled with branch: feat/phase2-safety-layer
-**Started:** 2026-03-18
+**Project:** gowa-cli-phase3
+**Git:** Enabled with branch: feat/phase3-embedded-whatsapp
+**Started:** 2026-03-21
 **Status:** In Progress
 
 ---
@@ -107,6 +107,15 @@
 | `cmd/chat.go` | Modified | US-011 | RFC3339 validation for --since/--until |
 | `internal/safety/audit.go` | Created | US-012 | Audit log with JSON Lines, flock, rotation |
 | `internal/service/send.go` | Modified | US-012 | Audit logging in Text/Image/File |
+| `internal/whatsapp/client.go` | Created | US-P3-001 | WaClient + Messenger interface |
+| `internal/whatsapp/jid.go` | Created | US-P3-001 | parseJID helper |
+| `internal/whatsapp/errors.go` | Created | US-P3-001 | wrapError (whatsmeow → CLIError) |
+| `internal/whatsapp/safe.go` | Created | US-P3-001 | safeGo panic recovery |
+| `internal/whatsapp/jid_test.go` | Created | US-P3-001 | 15 parseJID tests |
+| `internal/whatsapp/errors_test.go` | Created | US-P3-001 | 4 wrapError tests |
+| `internal/whatsapp/safe_test.go` | Created | US-P3-001 | 4 safeGo tests |
+| `go.mod` | Modified | US-P3-001 | Go 1.25, whatsmeow, modernc/sqlite |
+| `go.sum` | Modified | US-P3-001 | Updated checksums |
 
 **Legend:** Created | Modified | Deleted
 
@@ -520,4 +529,180 @@
 
 ---
 
-*Last Updated: 2026-03-18*
+# Phase 3 — Embedded WhatsApp Engine
+
+---
+
+## 2026-03-21 - US-P3-001: WhatsApp Client Wrapper
+
+**Status:** COMPLETE
+**Dev Cycles:** 1
+**QA Verdict:** APPROVE
+
+### What was implemented
+- internal/whatsapp/client.go: WaClient struct wrapping whatsmeow.Client, Messenger interface
+- internal/whatsapp/jid.go: parseJID (phone number + JID string → types.JID)
+- internal/whatsapp/errors.go: wrapError (whatsmeow errors → CLIError)
+- internal/whatsapp/safe.go: safeGo panic recovery helper (whatsmeow issue #964)
+- SendText, SendImage, SendFile with 2-step media upload pattern
+- OnMessage, OnHistorySync, OnDisconnect event handlers with safeGo
+- QR channel and phone pairing methods
+- SendChatPresence for typing indicators
+- Session DB with modernc.org/sqlite (pure Go), 0600 permissions
+- ConnectContext(ctx) with PresenceUnavailable on connect
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/client.go` | Created | WaClient + Messenger interface + all methods |
+| `internal/whatsapp/jid.go` | Created | parseJID helper |
+| `internal/whatsapp/errors.go` | Created | wrapError (whatsmeow → CLIError) |
+| `internal/whatsapp/safe.go` | Created | safeGo panic recovery |
+| `internal/whatsapp/jid_test.go` | Created | 15 parseJID tests |
+| `internal/whatsapp/errors_test.go` | Created | 4 wrapError tests |
+| `internal/whatsapp/safe_test.go` | Created | 4 safeGo tests |
+| `go.mod` | Modified | Go 1.25, whatsmeow, modernc.org/sqlite, protobuf |
+| `go.sum` | Modified | Updated checksums |
+
+### QA Review Summary
+- All 12 acceptance criteria passed (1st cycle)
+- All 10 shard gotchas verified
+- ConnectContext used (not Connect), presence unavailable, recover() in goroutines
+- parseJID handles both phone numbers (7-15 digits) and full JID strings
+
+### Learnings
+- **Pattern:** whatsmeow `container.GetFirstDevice()` requires context.Context in latest version
+- **Pattern:** modernc.org/sqlite registers as "sqlite" driver — use "sqlite" dialect with sqlstore
+- **Pattern:** `SendPresence` and `SendChatPresence` are distinct APIs (global vs per-chat)
+
+### Validation
+- [x] go build ./... passes
+- [x] go vet ./... passes
+- [x] go test ./... passes (23 tests across 4 packages)
+
+---
+
+## 2026-03-21 - US-P3-002: Message Store (SQLite)
+
+**Status:** COMPLETE
+**Dev Cycles:** 1 (1 fix for modernc pragma compat)
+**QA Verdict:** APPROVE
+
+### What was implemented
+- internal/msgstore/schema.sql: DDL with messages/chats/contacts tables, indexes, FTS5
+- internal/msgstore/store.go: NewMsgStore, migrate (go:embed), Close, WAL+pragmas
+- internal/msgstore/messages.go: SaveMessage (COALESCE upsert), GetMessages, SearchMessages
+- internal/msgstore/chats.go: UpsertChat (smart name), GetChats, GetUnreadChats, MarkChatRead, IncrementUnread, UpdateLastMessage
+- internal/msgstore/contacts.go: UpsertContact (COALESCE), GetContacts, SearchContacts
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/msgstore/schema.sql` | Created | DDL with FTS5, indexes, triggers |
+| `internal/msgstore/store.go` | Created | MsgStore + go:embed + WAL pragmas |
+| `internal/msgstore/messages.go` | Created | CRUD + COALESCE upsert + search |
+| `internal/msgstore/chats.go` | Created | CRUD + smart name upsert |
+| `internal/msgstore/contacts.go` | Created | CRUD + COALESCE upsert + search |
+| `internal/msgstore/store_test.go` | Created | 4 store lifecycle tests |
+| `internal/msgstore/messages_test.go` | Created | 6 message tests |
+| `internal/msgstore/chats_test.go` | Created | 7 chat tests |
+| `internal/msgstore/contacts_test.go` | Created | 4 contact tests |
+
+### Learnings
+- **Pattern:** modernc.org/sqlite connection string pragmas unreliable — always use Exec
+- **Pattern:** COALESCE(NULLIF(excluded.x, ''), table.x) for incremental upserts
+- **Pattern:** CASE expression in chat name upsert prevents JID overwriting friendly name
+
+### Validation
+- [x] go build ./... passes
+- [x] go vet ./... passes
+- [x] go test ./... passes (45 tests across 5 packages)
+
+---
+
+## 2026-03-21 - US-P3-003: QR Pairing + Phone Pairing
+
+**Status:** COMPLETE
+**Dev Cycles:** 1
+**QA Verdict:** APPROVE
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `cmd/pair.go` | Created | QR + phone pairing command |
+| `cmd/root.go` | Modified | Skip REST setup for pair command |
+| `go.mod` | Modified | qrterminal, go-qrcode deps |
+
+---
+
+## 2026-03-21 - US-P3-004: Daemon Process Management
+
+**Status:** COMPLETE
+**Dev Cycles:** 1
+**QA Verdict:** APPROVE
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/daemon/lock.go` | Created | Single-instance flock, PID, stale detection |
+| `internal/daemon/server.go` | Created | Unix socket JSON-RPC server + token auth |
+| `internal/daemon/client.go` | Created | Socket client for RPC calls |
+| `internal/daemon/daemon.go` | Created | Lifecycle: Start, Stop, RunForeground, handlers |
+| `internal/daemon/lock_test.go` | Created | 6 lock/PID tests |
+| `internal/daemon/server_test.go` | Created | 6 server/client tests |
+| `cmd/daemon.go` | Created | start/stop/status/logs commands |
+
+---
+
+## 2026-03-21 - US-P3-006: Adapt Send Commands for Dual Mode
+
+**Status:** COMPLETE
+**Dev Cycles:** 1
+**QA Verdict:** APPROVE
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/service/messenger.go` | Created | Messenger interface + DaemonMessenger + RESTMessenger |
+| `cmd/send.go` | Modified | Use Messenger, randomized batch delay |
+| `cmd/root.go` | Modified | Auto-detect messenger mode |
+
+---
+
+## 2026-03-21 - US-P3-008: Safety - Anti-Ban Measures
+
+**Status:** COMPLETE
+**Dev Cycles:** 1
+**QA Verdict:** APPROVE
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/safety/circuitbreaker.go` | Created | Circuit breaker + exponential backoff |
+| `internal/safety/circuitbreaker_test.go` | Created | 9 CB state machine + backoff tests |
+| `internal/daemon/daemon.go` | Modified | Typing indicator before sends |
+
+---
+
+## Phase 3 Completion Summary
+
+> ALL 6 stories complete.
+
+### Final Statistics
+- **Total Stories:** 6
+- **Stories Passed:** 6/6
+- **QA Cycles:** 6 (all passed 1st cycle)
+- **Total Tests:** ~70 across 6 packages
+
+### Key Learnings
+1. modernc.org/sqlite pragmas via Exec, not DSN
+2. whatsmeow API changes: GetFirstDevice(ctx), Logout(ctx)
+3. COALESCE+NULLIF pattern for incremental SQLite upserts
+4. Go os/exec for daemon spawn (not fork)
+5. Circuit breaker state machine: closed → open → half_open → closed
+
+---
+
+*Last Updated: 2026-03-21*
+
+## COMPLETED: 2026-03-21

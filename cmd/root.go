@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
+	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/murilloimparavel/gowa-cli/internal/auth"
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/config"
+	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
+	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 var (
@@ -21,25 +22,26 @@ var (
 )
 
 type RunContext struct {
-	Config    *config.Config
-	Auth      *auth.Auth
-	Client    *client.Client
-	Formatter output.Formatter
+	Config       *config.Config
+	Formatter    output.Formatter
+	Messenger    service.Messenger
+	DaemonClient *daemon.Client
 }
 
 var runCtx = &RunContext{}
 
 var rootCmd = &cobra.Command{
 	Use:   "gowa",
-	Short: "WhatsApp CLI powered by GOWA REST API",
-	Long: `gowa is a command-line interface for WhatsApp, powered by the GOWA REST API.
-It provides agent-friendly commands for sending messages, managing devices,
-groups, and more.
+	Short: "WhatsApp CLI powered by embedded whatsmeow",
+	Long: `gowa is a command-line interface for WhatsApp with an embedded WhatsApp
+connection (whatsmeow). It provides agent-friendly, scriptable commands for
+sending messages, managing devices, and more.
 
 Get started:
-  gowa auth login --url http://localhost:3000 --username admin --password secret
-  gowa device list
-  gowa send text --to 5511999999999 "Hello from CLI"`,
+  gowa pair                                          # link your WhatsApp account
+  gowa daemon start                                  # start background daemon
+  gowa send text --to 5511999999999 "Hello from CLI" # send a message
+  gowa logout                                        # disconnect and clean up`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
@@ -47,7 +49,14 @@ Get started:
 			return nil
 		}
 
-		if cmd.Name() == "version" {
+		// Bypass daemon for commands that don't need it
+		path := cmd.CommandPath()
+		switch {
+		case path == "gowa pair",
+			path == "gowa logout",
+			path == "gowa version",
+			strings.HasPrefix(path, "gowa daemon"),
+			strings.HasPrefix(path, "gowa completion"):
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
@@ -60,25 +69,9 @@ Get started:
 			return err
 		}
 
-		if u, _ := cmd.Flags().GetString("api-url"); u != "" {
-			cfg.Set("api_url", u)
-		}
 		if d, _ := cmd.Flags().GetString("device"); d != "" {
 			cfg.Set("device_id", d)
 		}
-
-		a := auth.New(cfg)
-
-		var timeout time.Duration
-		if t, _ := cmd.Flags().GetString("timeout"); t != "" {
-			var err error
-			timeout, err = time.ParseDuration(t)
-			if err != nil {
-				return fmt.Errorf("invalid --timeout value %q: %w", t, err)
-			}
-		}
-
-		c := client.New(cfg, a, timeout)
 
 		jsonFlag, _ := cmd.Flags().GetBool("json")
 		quietFlag, _ := cmd.Flags().GetBool("quiet")
@@ -86,9 +79,43 @@ Get started:
 		f := output.New(format, os.Stdout)
 
 		runCtx.Config = cfg
-		runCtx.Auth = a
-		runCtx.Client = c
 		runCtx.Formatter = f
+
+		// Daemon-only mode: connect to running daemon
+		paths, pathErr := daemon.NewPaths()
+		if pathErr != nil {
+			return &clierr.CLIError{
+				Type:     "general",
+				Code:     1,
+				Message:  "Cannot determine config paths",
+				Recovery: "Check your home directory permissions",
+				Original: pathErr,
+			}
+		}
+
+		running, _ := daemon.IsRunning(paths.PID)
+		if !running {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     1,
+				Message:  "Daemon is not running",
+				Recovery: "Start it with 'gowa daemon start'",
+			}
+		}
+
+		dc, dcErr := daemon.NewClient(paths.Socket, paths.Token)
+		if dcErr != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     1,
+				Message:  fmt.Sprintf("Cannot connect to daemon: %s", dcErr),
+				Recovery: "Try 'gowa daemon stop && gowa daemon start'",
+				Original: dcErr,
+			}
+		}
+
+		runCtx.DaemonClient = dc
+		runCtx.Messenger = service.NewDaemonMessenger(dc)
 
 		return nil
 	},
@@ -104,7 +131,7 @@ func Execute() int {
 	if err := rootCmd.Execute(); err != nil {
 		jsonFlag, _ := rootCmd.PersistentFlags().GetBool("json")
 
-		var cliErr *client.CLIError
+		var cliErr *clierr.CLIError
 		if errors.As(err, &cliErr) {
 			if jsonFlag {
 				writeJSONError(cliErr.Type, cliErr.Code, cliErr.Message, cliErr.Recovery)
@@ -141,8 +168,6 @@ func init() {
 	rootCmd.PersistentFlags().Bool("json", false, "Output in JSON format")
 	rootCmd.PersistentFlags().Bool("quiet", false, "Minimal output (bare values)")
 	rootCmd.PersistentFlags().String("device", "", "Device JID override")
-	rootCmd.PersistentFlags().String("api-url", "", "GOWA server URL override")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
-	rootCmd.PersistentFlags().Bool("accept-risk", false, "Accept risks of using unofficial WhatsApp API")
-	rootCmd.PersistentFlags().String("timeout", "30s", "HTTP request timeout (e.g., 10s, 1m)")
+	rootCmd.PersistentFlags().String("timeout", "30s", "Request timeout (e.g., 10s, 1m)")
 }

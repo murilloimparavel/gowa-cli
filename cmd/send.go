@@ -5,16 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
-	"github.com/murilloimparavel/gowa-cli/internal/service"
 )
 
 const riskWarning = `
@@ -48,7 +48,7 @@ func checkAcceptRisk(cmd *cobra.Command) error {
 	}
 
 	// Not accepted — return exit code 2
-	return &client.CLIError{
+	return &clierr.CLIError{
 		Type:     "usage_error",
 		Code:     2,
 		Message:  "Risk acknowledgment required for send operations",
@@ -103,7 +103,7 @@ func checkToFlags(cmd *cobra.Command) ([]string, error) {
 	toFile, _ := cmd.Flags().GetString("to-file")
 
 	if to != "" && toFile != "" {
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  "--to and --to-file are mutually exclusive",
@@ -134,13 +134,31 @@ type BatchResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
-const batchDelay = 2 * time.Second
+// randomBatchDelay returns a randomized delay between 1-5 seconds for anti-ban.
+func randomBatchDelay() time.Duration {
+	return time.Duration(1000+rand.Intn(4000)) * time.Millisecond
+}
 
 var sendCmd = &cobra.Command{
 	Use:   "send",
 	Short: "Send messages (text, media, files)",
-	Long:  "Send text messages, images, and files via WhatsApp.",
+	Long: `Send text messages, images, and files via WhatsApp.
+
+Requires the daemon to be running (gowa daemon start) and risk acknowledgment
+(--accept-risk flag or 'risk_accepted: true' in config). Use --dry-run to
+preview without actually sending. Supports batch sending with --to-file.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if dryRun {
+			// Dry-run only needs formatter, not daemon
+			jsonFlag, _ := cmd.Flags().GetBool("json")
+			quietFlag, _ := cmd.Flags().GetBool("quiet")
+			format := output.AutoDetect(jsonFlag, quietFlag)
+			runCtx.Formatter = output.New(format, os.Stdout)
+			return checkAcceptRisk(cmd)
+		}
+
 		// Cobra does NOT chain PersistentPreRunE — must call parent explicitly
 		if rootCmd.PersistentPreRunE != nil {
 			if err := rootCmd.PersistentPreRunE(cmd, args); err != nil {
@@ -225,27 +243,25 @@ var sendTextCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.Text(recipients[0], message, reply)
+			result, err := runCtx.Messenger.SendText(cmd.Context(), recipients[0], message, reply)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.Text(phone, message, reply)
+			result, err := runCtx.Messenger.SendText(cmd.Context(), phone, message, reply)
 			if err != nil {
 				// Check if rate limit error — stop batch
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,
@@ -347,26 +363,24 @@ var sendImageCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.Image(recipients[0], file, caption)
+			result, err := runCtx.Messenger.SendImage(cmd.Context(), recipients[0], file, caption)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.Image(phone, file, caption)
+			result, err := runCtx.Messenger.SendImage(cmd.Context(), phone, file, caption)
 			if err != nil {
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,
@@ -460,26 +474,24 @@ var sendFileCmd = &cobra.Command{
 			})
 		}
 
-		// Single recipient — original behavior
+		// Single recipient
 		if len(recipients) == 1 {
-			svc := service.NewSendService(runCtx.Client)
-			result, err := svc.File(recipients[0], file)
+			result, err := runCtx.Messenger.SendFile(cmd.Context(), recipients[0], file)
 			if err != nil {
 				return err
 			}
 			return runCtx.Formatter.FormatSingle(result)
 		}
 
-		// Batch send
-		svc := service.NewSendService(runCtx.Client)
+		// Batch send with randomized delays
 		results := make([]BatchResult, 0, len(recipients))
 		for i, phone := range recipients {
 			if i > 0 {
-				time.Sleep(batchDelay)
+				time.Sleep(randomBatchDelay())
 			}
-			result, err := svc.File(phone, file)
+			result, err := runCtx.Messenger.SendFile(cmd.Context(), phone, file)
 			if err != nil {
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,
@@ -520,6 +532,7 @@ func batchColumns() []output.Column {
 func init() {
 	// Dry-run flag on send parent (available to all subcommands)
 	sendCmd.PersistentFlags().Bool("dry-run", false, "Validate inputs and preview the request without sending")
+	sendCmd.PersistentFlags().Bool("accept-risk", false, "Acknowledge WhatsApp ban risk")
 
 	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendTextCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")

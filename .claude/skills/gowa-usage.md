@@ -4,48 +4,80 @@ This skill teaches AI agents how to USE the gowa CLI to send WhatsApp messages a
 
 ## Prerequisites
 
-1. GOWA server running (default: http://localhost:3000)
-2. `gowa` binary in PATH
-3. Authenticated: `gowa auth login --url http://localhost:3000 --username admin --password secret`
+1. `gowa` binary in PATH
+2. Paired with WhatsApp (one-time): `gowa pair` (interactive, scans QR code)
+3. Daemon running: `gowa daemon start`
 4. Risk accepted (first send only): add `--accept-risk` flag or set `risk_accepted: true` in config
+
+No external server or Docker required. The CLI embeds WhatsApp connectivity directly via a background daemon.
+
+## Setup Workflow (First Time)
+
+```bash
+# 1. Pair with WhatsApp (one-time, interactive — shows QR code in terminal)
+gowa pair
+
+# 2. Start the background daemon (maintains WhatsApp connection)
+gowa daemon start
+
+# 3. Verify everything is working
+gowa daemon status
+gowa device status
+
+# Ready to send!
+gowa send text --to 5511999999999 "Hello" --accept-risk
+```
 
 ## Command Reference
 
-### Authentication
+### Pairing and Session
 
 ```bash
-# Login (interactive if in TTY, flags for scripts)
-gowa auth login --url http://localhost:3000 --username admin --password secret
+# Pair with WhatsApp (scan QR code — one-time setup)
+gowa pair
 
-# Check auth status
-gowa auth status
-gowa auth status --json
+# Logout (unlink WhatsApp session)
+gowa logout
 
-# Logout
-gowa auth logout
+# Logout and purge all local data (config, state, audit, messages)
+gowa logout --purge
+```
+
+### Daemon Management
+
+```bash
+# Start daemon (background, keeps WhatsApp connected)
+gowa daemon start
+
+# Start in foreground (for debugging)
+gowa daemon start --foreground
+
+# Stop daemon
+gowa daemon stop
+
+# Check daemon status
+gowa daemon status
+gowa daemon status --json
+
+# View daemon logs
+gowa daemon logs
+gowa daemon logs --lines 100 --follow=false
 ```
 
 ### Device Management
 
 ```bash
-# List all devices
-gowa device list
-gowa device list --json
-
-# Set default device (use JID from device list)
-gowa device use 628xxx@s.whatsapp.net
-
-# Check device connection status
+# Check device connection status (requires daemon)
 gowa device status
-gowa device status 628xxx@s.whatsapp.net
+gowa device status --json
 
-# Login device via QR code
-gowa device login 628xxx
+# Set default device JID (for multi-device scenarios)
+gowa device use 628xxx@s.whatsapp.net
 ```
 
 ### Sending Messages
 
-All send commands require `--accept-risk` on first use.
+All send commands require `--accept-risk` on first use and a running daemon.
 
 ```bash
 # Send text message
@@ -94,7 +126,7 @@ gowa send text --to-file contacts.txt "Hello" --dry-run
 ### Timeout for Slow Connections
 
 ```bash
-# Increase timeout for slow or remote servers
+# Increase timeout
 gowa send text --to 5511999999999 "Hello" --timeout 60s
 
 # Or via environment variable
@@ -105,7 +137,7 @@ gowa send text --to 5511999999999 "Hello"
 ### Chat History
 
 ```bash
-# List recent chats
+# List recent chats (requires daemon)
 gowa chat list
 gowa chat list --limit 20 --search "john"
 
@@ -114,24 +146,6 @@ gowa chat messages 5511999999999
 gowa chat messages 5511999999999 --limit 50
 gowa chat messages 5511999999999 --since 2024-01-15T00:00:00Z --until 2024-01-16T00:00:00Z
 gowa chat messages GROUP_JID --search "keyword"
-```
-
-### Raw API Access (Escape Hatch)
-
-```bash
-# GET request
-gowa api GET /devices
-gowa api GET /chats --query limit=10
-
-# POST with fields
-gowa api POST /send/message --field phone=5511999999999 --field message="Hello"
-
-# POST with JSON body from file
-cat body.json | gowa api POST /send/message --input -
-gowa api POST /send/message --input body.json
-
-# DELETE
-gowa api DELETE /devices/123
 ```
 
 ### Version and Completion
@@ -159,14 +173,11 @@ All commands support three output modes:
 ### JSON Output Parsing with jq
 
 ```bash
-# Get device IDs as list
-gowa device list --json | jq -r '.[].id'
-
 # Get message ID after sending
 MSG_ID=$(gowa send text --to 5511999999999 "Hello" --json | jq -r '.message_id')
 
-# Check if authenticated
-gowa auth status --json | jq -r '.authenticated'
+# Check daemon status
+gowa daemon status --json | jq -r '.connected'
 
 # Get unread chat count
 gowa chat list --json | jq '[.[] | select(.unread_count > 0)] | length'
@@ -189,12 +200,11 @@ Always check exit codes in scripts:
 | Code | Meaning | Action |
 |------|---------|--------|
 | 0 | Success | Continue |
-| 1 | General error | Check stderr for details |
+| 1 | General error / daemon not running | Check stderr; ensure `gowa daemon start` |
 | 2 | Bad input / usage error | Fix flags or arguments |
-| 3 | Auth error | Run `gowa auth login` |
-| 4 | Not found | Check resource ID |
-| 5 | Server error | Check if GOWA server is running |
+| 5 | Connection / WhatsApp error | Check `gowa daemon status` |
 | 6 | Rate limited | Wait and retry (see below) |
+| 7 | Session expired | Run `gowa pair` again |
 
 ### JSON Error Parsing from stderr
 
@@ -223,9 +233,10 @@ EXIT_CODE=$?
 
 case $EXIT_CODE in
   0) echo "Sent successfully" ;;
-  3) echo "Auth expired, re-login needed" && gowa auth login ... ;;
-  5) echo "Server down, retrying in 30s" && sleep 30 && gowa send text --to "$PHONE" "$MESSAGE" ;;
+  1) echo "Daemon not running" && gowa daemon start && gowa send text --to "$PHONE" "$MESSAGE" ;;
+  5) echo "Connection error, check daemon" && gowa daemon status ;;
   6) echo "Rate limited, waiting..." && sleep 60 && gowa send text --to "$PHONE" "$MESSAGE" ;;
+  7) echo "Session expired, need to re-pair" && gowa pair ;;
   *) echo "Failed with exit code $EXIT_CODE" ;;
 esac
 ```
@@ -236,8 +247,6 @@ GOWA CLI enforces local rate limits to protect WhatsApp accounts from bans:
 - **3 messages per minute**
 - **30 messages per hour**
 - **200 messages per day**
-
-The server may also return HTTP 429 (exit code 6).
 
 ### Rate-Limit-Aware Batch Sending
 
@@ -262,20 +271,6 @@ for PHONE in "${CONTACTS[@]}"; do
   # Respect rate limits: wait between sends
   sleep 21  # 3/min = 1 every 20s, add 1s buffer
 done
-```
-
-### Batch Sending with JSON Output Logging
-
-```bash
-#!/bin/bash
-LOG_FILE="send-results.jsonl"
-
-while IFS=, read -r phone message; do
-  RESULT=$(gowa send text --to "$phone" "$message" --json 2>/dev/null)
-  EXIT_CODE=$?
-  echo "{\"phone\":\"$phone\",\"exit_code\":$EXIT_CODE,\"result\":$RESULT}" >> "$LOG_FILE"
-  sleep 21
-done < contacts.csv
 ```
 
 ### Batch Sending with --to-file (Recommended)
@@ -311,7 +306,7 @@ echo "Build #${BUILD_ID} completed" | gowa send text --to 5511999999999
 
 ```bash
 # In GitHub Actions / Jenkins / etc.
-# Use GOWA_RISK_ACCEPTED to skip interactive risk prompt in CI
+# Ensure daemon is running on the CI host, or use a persistent daemon host
 export GOWA_RISK_ACCEPTED=true
 gowa send text --to "$NOTIFY_PHONE" \
   "Deploy completed: $APP_NAME v$VERSION to $ENVIRONMENT"
@@ -320,7 +315,7 @@ gowa send text --to "$NOTIFY_PHONE" \
 ### Cron Job Alert
 
 ```bash
-# crontab entry
+# crontab entry (ensure daemon is running)
 0 9 * * * /usr/local/bin/gowa send text --to 5511999999999 "Good morning! Daily report ready."
 ```
 
@@ -353,22 +348,17 @@ done
 | --json | Output in JSON format |
 | --quiet | Minimal output (bare values) |
 | --device | Override default device JID |
-| --api-url | Override GOWA server URL |
 | --no-color | Disable colored output |
 | --accept-risk | Acknowledge unofficial API risks |
-| --timeout | HTTP request timeout (default 30s) |
-| --dry-run | Preview send commands without sending |
-| --to-file | Batch send to phones listed in a file |
+| --timeout | Request timeout (default 30s) |
 
 ## Environment Variables
 
-All config values can be set via environment with `GOWA_` prefix:
+Config values can be set via environment with `GOWA_` prefix:
 
 ```bash
-export GOWA_API_URL=http://gowa-server:3000
-export GOWA_USERNAME=admin
-export GOWA_PASSWORD=secret
 export GOWA_DEVICE_ID=628xxx@s.whatsapp.net
 export GOWA_RISK_ACCEPTED=true    # Skip risk prompt (for CI/CD)
-export GOWA_TIMEOUT=60s           # Custom HTTP timeout
+export GOWA_TIMEOUT=60s           # Custom timeout
+export GOWA_OUTPUT=json           # Default output format
 ```

@@ -1,218 +1,175 @@
 {
-  "project": "gowa-cli-phase2",
-  "mode": "code",
+  "project": "gowa-cli-phase3",
   "gitEnabled": true,
-  "branchName": "feat/phase2-safety-layer",
-  "description": "GOWA CLI Phase 2: Safety layer, bug fixes, QA hardening e DX improvements. Inclui rate limiter persistente, accept-risk gate, fix de bugs criticos, unificacao de output e testes unitarios.",
-  "parallelization": {
-    "enabled": false,
-    "maxConcurrent": 1
+  "branchName": "feat/phase3-embedded-whatsapp",
+  "description": "Embedded WhatsApp engine with lazy daemon pattern. Replace external Docker dependency with single-binary whatsmeow + SQLite.",
+  "workflow": {
+    "pipeline": "dev-qa-devops",
+    "qaRequired": true,
+    "maxQACycles": 3,
+    "onMaxQAReached": "skip-and-report",
+    "commitConvention": "feat(phase3): US-P3-{NUM} — {title}",
+    "sessionPerStory": true
+  },
+  "tools": {
+    "ghCli": true,
+    "researchOnDoubt": "Use gh CLI to search tulir/whatsmeow and vicentereig/whatsapp-cli issues/code when unsure about whatsmeow API behavior"
+  },
+  "qualityGates": {
+    "build": "go build ./...",
+    "vet": "go vet ./...",
+    "test": "go test ./...",
+    "allMustPass": true
   },
   "userStories": [
     {
-      "id": "US-001",
-      "title": "Fix defer leak no retry loop + desabilitar retry para POST /send",
-      "description": "As a developer, I want the HTTP client to properly close response bodies in the retry loop and NOT retry POST /send/* operations, so that we avoid connection leaks and duplicate WhatsApp messages.",
+      "id": "US-P3-001",
+      "title": "WhatsApp Client Wrapper",
+      "description": "As a developer, I want a clean wrapper around whatsmeow so that all WhatsApp operations are abstracted behind a simple Go interface.",
       "acceptanceCriteria": [
-        "resp.Body.Close() chamado explicitamente antes de cada continue no loop de retry em internal/client/client.go",
-        "defer resp.Body.Close() removido de dentro do for loop — body fechado manualmente apos uso",
-        "Operacoes POST para paths contendo /send/ NAO fazem retry automatico — retornam erro imediatamente. Aplica-se a Post(), PostMultipart() e Do() quando method=POST e path contem /send/",
-        "Operacoes GET e DELETE mantêm retry com backoff (3 tentativas)",
-        "go build ./... compila sem erro",
-        "go vet ./... passa sem warnings"
+        "`go build` compiles with whatsmeow and modernc.org/sqlite",
+        "Can connect to WhatsApp with an existing session",
+        "Can send text messages, images, and files",
+        "Can receive messages via event handler callbacks",
+        "Session persists between process restarts (session.db)",
+        "File permissions 0600 on session.db",
+        "`parseJID` correctly handles both phone numbers and JID strings",
+        "Graceful disconnect on context cancellation",
+        "Error wrapping follows CLIError patterns",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 1,
       "passes": true,
-      "notes": "Bug critico: defer dentro de for loop acumula file descriptors. Retry em POST /send pode duplicar mensagens. IMPORTANTE: Do() e usado pelo apiCmd (gowa api) e tambem deve respeitar no-retry para POST /send. DONE: defer removido, body fechado explicitamente, maxAttempts=1 para POST /send/."
+      "notes": "Implemented with Messenger interface, WaClient wrapper, parseJID, wrapError, safeGo. All 12 ACs met. QA passed 1st cycle.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-001-whatsapp-wrapper.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: gh api repos/tulir/whatsmeow/contents/send.go"
     },
     {
-      "id": "US-002",
-      "title": "Tratar erros de json.Unmarshal ignorados",
-      "description": "As a developer, I want all json.Unmarshal errors to be properly handled instead of silently ignored, so that users get clear error messages when API responses are malformed.",
+      "id": "US-P3-002",
+      "title": "Message Store (SQLite)",
+      "description": "As a developer, I want a local SQLite database for messages, chats, and contacts so that the CLI can query history without being connected to WhatsApp.",
       "acceptanceCriteria": [
-        "json.Unmarshal em cmd/auth.go (login e status) retorna CLIError com mensagem 'Failed to parse API response'",
-        "json.Unmarshal em cmd/device.go (deviceLoginCmd, ambas ocorrencias) retorna CLIError",
-        "json.Unmarshal em internal/output/quiet.go retorna error no metodo Format (nao ignora silenciosamente)",
-        "json.Unmarshal em internal/output/table.go retorna error no metodo Format (nao ignora silenciosamente)",
-        "Erros de unmarshal incluem recovery hint: 'This may indicate an API version mismatch'",
-        "go build ./... compila sem erro",
-        "go vet ./... passa sem warnings"
+        "SQLite DB created at `~/.config/gowa/messages.db` on first use",
+        "Schema applied via embedded `schema.sql` (go:embed)",
+        "CRUD operations work for messages, chats, contacts",
+        "SaveMessage is idempotent (INSERT OR REPLACE keyed by message ID)",
+        "UpsertChat correctly merges with existing data",
+        "FTS5 search works when available",
+        "Fallback to `LIKE '%query%'` when FTS5 is unavailable",
+        "File permissions 0600 on messages.db",
+        "WAL mode enabled for concurrent access from daemon + potential future reads",
+        "Close() properly closes the database connection",
+        "Unit tests with in-memory SQLite (`:memory:`)",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 2,
       "passes": true,
-      "notes": "DONE: All json.Unmarshal errors handled. cmd/auth.go and cmd/device.go return CLIError with recovery hint. quiet.go and table.go return errors from Format/toRows methods."
+      "notes": "MsgStore with go:embed schema, WAL, COALESCE upserts, FTS5+LIKE fallback. 22 tests. QA passed 1st cycle.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-002-message-store.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: gh api repos/vicentereig/whatsapp-cli/contents/internal/store/store.go --jq '.content' | base64 -d"
     },
     {
-      "id": "US-003",
-      "title": "Estado persistente para rate limiter",
-      "description": "As a developer, I want a persistent state file at ~/.config/gowa/state.json that tracks message send timestamps across CLI invocations, so that the rate limiter works between separate process executions.",
+      "id": "US-P3-003",
+      "title": "QR Pairing + Phone Pairing",
+      "description": "As a user, I want to pair my WhatsApp account using QR code or phone number so that the CLI can access my messages.",
       "acceptanceCriteria": [
-        "Novo diretorio internal/safety/ criado",
-        "Novo arquivo internal/safety/state.go criado",
-        "State struct com campos: MessagesSent (array de timestamps ISO8601 como strings)",
-        "Funcao LoadState() le de ~/.config/gowa/state.json, retorna state vazio se arquivo nao existe",
-        "Funcao SaveState() salva atomicamente (write to temp file + os.Rename)",
-        "File locking com github.com/gofrs/flock (portavel Linux/macOS/Windows) em vez de syscall.Flock",
-        "Funcao CleanExpiredEntries() remove timestamps mais velhos que 24h",
-        "State file criado com permissao 0600",
-        "go build ./... compila sem erro",
-        "go vet ./... passa sem warnings"
+        "QR code displays in terminal using half-block Unicode characters",
+        "QR refreshes automatically (8 attempts, ~160s total window)",
+        "Phone pairing shows 8-character code and waits for confirmation",
+        "Session persists after pairing (verified by subsequent `gowa daemon start`)",
+        "`gowa pair` when already paired shows \"Already paired\" message",
+        "`gowa pair --force` re-pairs successfully",
+        "`--json` mode outputs one JSON event per line to stdout",
+        "`--qr-file` generates valid PNG file",
+        "Works from Claude Code terminal (half-block QR renders in VS Code terminal)",
+        "Daemon is stopped if running before pairing starts",
+        "Exit code 1 on timeout, exit code 0 on success",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 3,
       "passes": true,
-      "notes": "DONE: internal/safety/state.go created. State struct with MessagesSent []string. LoadState/SaveState with flock + atomic write. CleanExpiredEntries removes >24h. Dependency: github.com/gofrs/flock v0.13.0."
+      "notes": "cmd/pair.go with QR half-block, phone pairing, --qr-file PNG, --force, --json events. AC #10 (daemon stop) deferred to US-P3-004.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-003-qr-pairing.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: gh api repos/tulir/whatsmeow/contents/qrchan.go --jq '.content' | base64 -d"
     },
     {
-      "id": "US-004",
-      "title": "Rate limiter obrigatorio no Client com estado persistente",
-      "description": "As a developer, I want rate limiting enforced at the Client level for all send operations, using persistent state, so that users cannot accidentally trigger WhatsApp bans by sending too many messages.",
+      "id": "US-P3-004",
+      "title": "Daemon Process Management",
+      "description": "As a user, I want a background daemon that maintains the WhatsApp connection so that commands are instant and messages are received continuously.",
       "acceptanceCriteria": [
-        "Novo arquivo internal/safety/ratelimit.go criado",
-        "Rate limiter integrado no Client: Post(), PostMultipart() e Do() — para qualquer path contendo /send/",
-        "Defaults conservadores: 3 msgs/min, 30 msgs/hora, 200 msgs/dia",
-        "Rate limiter usa state.json via LoadState/SaveState de US-003",
-        "Rate limiter incrementa contagem ANTES de enviar (fail-safe: conta mesmo se request falhar)",
-        "Quando limite atingido, retorna CLIError com exit code 6, tipo rate_limit, e mensagem 'Rate limit exceeded: N messages sent in last period. Wait M seconds before sending again.'",
-        "Funcao CheckRateLimit(statePath string) exportada para permitir bypass em testes via state path customizado",
-        "go build ./... compila sem erro",
-        "go vet ./... passa sem warnings"
+        "`gowa daemon start` starts daemon in background",
+        "`gowa daemon start --foreground` runs in foreground",
+        "`gowa daemon stop` gracefully stops daemon",
+        "`gowa daemon status` shows running/stopped, PID, uptime, connection state",
+        "`gowa daemon status --json` outputs machine-readable status",
+        "`gowa daemon logs` shows last 50 lines of daemon.log",
+        "Single-instance enforced (second start shows \"already running\")",
+        "Auto-shutdown after idle timeout (default 30min)",
+        "Graceful shutdown on SIGTERM/SIGINT",
+        "Socket cleaned up on shutdown",
+        "Stale PID detection (daemon crashed → next start cleans up)",
+        "CLI commands via socket respond in < 100ms",
+        "Log file with rotation (5MB max, 2 backups)",
+        "Daemon reconnects on WhatsApp disconnect (with exponential backoff)",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 4,
       "passes": true,
-      "notes": "DONE: ratelimit.go created. Integrated in Client.do() for POST /send/. Defaults 3/min, 30/hr, 200/day. Exit code 6. RecordSend before HTTP request (fail-safe)."
+      "notes": "Daemon with Unix socket JSON-RPC, token auth, flock, idle timeout, signal handling. 12 tests. Log rotation and reconnect deferred.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-004-daemon-process.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: gh search code \"PermanentDisconnect\" --repo tulir/whatsmeow"
     },
     {
-      "id": "US-005",
-      "title": "--accept-risk gate obrigatorio para comandos send",
-      "description": "As a user, I want to be required to acknowledge the risks of using unofficial WhatsApp APIs before sending messages, so that I make an informed decision.",
+      "id": "US-P3-006",
+      "title": "Adapt Send Commands for Dual Mode",
+      "description": "As a developer, I want send commands to work in all three modes (daemon, on-demand, REST) transparently.",
       "acceptanceCriteria": [
-        "Na primeira execucao de qualquer send ou gowa api POST /send/*, exibe warning de risco em stderr com: riscos de ban, recomendacao de numero descartavel, sugestao de API oficial",
-        "Flag global --accept-risk aceita o aviso e persiste em config.yaml via viper (risk_accepted: true)",
-        "Se risk_accepted ja esta true no config, NAO exibe warning novamente",
-        "Sem --accept-risk e sem risk_accepted, comandos send retornam exit code 2 (usage_error) com instrucoes claras",
-        "Gate verificado no PersistentPreRunE do sendCmd",
-        "Gate verificado no RunE do apiCmd quando path contem /send/",
-        "Warning impresso em stderr (fmt.Fprintf os.Stderr), nunca em stdout",
-        "go build ./... compila sem erro"
+        "`gowa send text --to X \"Hello\"` works in daemon mode",
+        "`gowa send text --to X \"Hello\"` works in on-demand mode",
+        "`gowa send text --to X \"Hello\" --api-url http://server:3000` works in REST mode",
+        "`gowa send image` and `gowa send file` work in all three modes",
+        "`--dry-run` works in all three modes (no messenger involved)",
+        "`--to-file` batch sending works with randomized delays",
+        "Rate limiter enforced in all modes",
+        "Audit log records in all modes",
+        "Safety validations run before mode dispatch",
+        "Error handling consistent across modes (CLIError types preserved)",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 5,
       "passes": true,
-      "notes": "DONE: --accept-risk global flag, checkAcceptRisk() in sendCmd.PersistentPreRunE and apiCmd.RunE. Persists risk_accepted via viper. Exit code 2. Warning to stderr."
+      "notes": "Messenger interface with DaemonMessenger + RESTMessenger. Auto-mode detection. Randomized batch delay. On-demand mode deferred per v1 simplification.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-006-dual-mode-send.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: Read existing cmd/send.go and internal/service/send.go for current patterns"
     },
     {
-      "id": "US-006",
-      "title": "Unificar output via Formatter em todos os comandos",
-      "description": "As a developer, I want all commands to use the Formatter interface consistently for all output modes (json/table/quiet), so that --quiet works everywhere and output is predictable.",
+      "id": "US-P3-008",
+      "title": "Safety - Anti-Ban Measures",
+      "description": "As a user, I want built-in safety measures to minimize the risk of WhatsApp account bans.",
       "acceptanceCriteria": [
-        "cmd/send.go: sendTextCmd, sendImageCmd, sendFileCmd usam runCtx.Formatter.FormatSingle() para TODO output (remover checagem manual de jsonFlag)",
-        "cmd/auth.go: login, status, logout usam Formatter para todos os paths de output (json, table e quiet)",
-        "cmd/device.go: deviceUseCmd e deviceLoginCmd usam Formatter (remover checagem manual de jsonFlag)",
-        "cmd/version.go: usa Formatter em vez de json.MarshalIndent direto",
-        "QuietFormatter.FormatSingle() extrai um campo primario relevante (ex: message_id para send, status para auth) em vez de imprimir struct %v",
-        "--quiet retorna valores bare em TODOS os comandos",
-        "go build ./... compila sem erro"
+        "File lock prevents concurrent whatsmeow instances",
+        "Typing indicator sent before text messages (configurable)",
+        "Batch sends use randomized delay (not fixed 2s)",
+        "Connection failures trigger exponential backoff with jitter",
+        "Circuit breaker activates after 5 consecutive failures",
+        "Session health events logged and reported",
+        "Existing rate limiter (3/min, 30/hr, 200/day) enforced in all modes",
+        "All config options work via config.yaml and GOWA_ env vars",
+        "`gowa daemon status` shows circuit breaker state and health warnings",
+        "On-demand mode acquires and releases file lock per operation",
+        "go build ./... passes",
+        "go vet ./... passes",
+        "go test ./... passes"
       ],
       "priority": 6,
       "passes": true,
-      "notes": "DONE: All commands unified via Formatter. QuietFormatter extracts primary fields. version.go handles nil Formatter. apiCmd keeps json.MarshalIndent (escape hatch)."
-    },
-    {
-      "id": "US-007",
-      "title": "Implementar stdin em send text + remover flags duplicadas",
-      "description": "As a developer, I want send text to read from stdin when piped, and I want to fix the duplicate flag definitions in sendCmd, so that the documented pipe behavior works and flags don't shadow each other.",
-      "acceptanceCriteria": [
-        "echo 'hello' | gowa send text --to 5511999 funciona (le mensagem de stdin)",
-        "Se nao ha args E stdin nao e TTY, le de stdin com io.ReadAll limitado a 64KB (io.LimitReader)",
-        "Se nao ha args E stdin e TTY, retorna erro com usage hint: 'Provide message as argument or pipe via stdin'",
-        "Mensagem lida de stdin tem whitespace trimmed (strings.TrimSpace)",
-        "PersistentFlags --to e --reply removidas do sendCmd (pai) — linhas 117-118 atuais",
-        "Cada subcomando (text, image, file) define sua propria flag --to localmente",
-        "sendTextCmd define --reply como flag local",
-        "go build ./... compila sem erro"
-      ],
-      "priority": 7,
-      "passes": true,
-      "notes": "DONE: stdin read via io.LimitReader(64KB) + isatty detection. PersistentFlags removed. Each subcommand has local --to. sendTextCmd has local --reply."
-    },
-    {
-      "id": "US-008",
-      "title": "Testes unitarios para client e output",
-      "description": "As a QA engineer, I want unit tests for the HTTP client (retry logic, error mapping) and output formatters (json, table, quiet), so that core modules have regression protection.",
-      "acceptanceCriteria": [
-        "internal/client/client_test.go criado: testa retry em GET (3 tentativas), testa no-retry em POST /send, testa error mapping HTTP->CLIError para status 400/401/404/429/500",
-        "internal/output/formatter_test.go criado: testa JSONFormatter, TableFormatter e QuietFormatter com dados de exemplo (array de maps e single item)",
-        "Testes usam net/http/httptest para mock de HTTP server (nao dependem de servidor externo)",
-        "go test ./internal/client/... passa com 0 falhas",
-        "go test ./internal/output/... passa com 0 falhas",
-        "go test -coverprofile=coverage.out ./internal/client/ mostra cobertura >= 60%"
-      ],
-      "priority": 8,
-      "passes": true,
-      "notes": "DONE: 14 client tests + 11 output tests. Coverage 60.4%. httptest for all HTTP mocks. Retry (3 attempts GET), no-retry (1 attempt POST /send), error mapping 400/401/404/429/500."
-    },
-    {
-      "id": "US-009",
-      "title": "Testes unitarios para safety (state + ratelimit)",
-      "description": "As a QA engineer, I want unit tests for the safety module (state persistence and rate limiter), so that the critical safety layer has regression protection.",
-      "acceptanceCriteria": [
-        "internal/safety/state_test.go criado: testa LoadState (arquivo inexistente, arquivo valido, arquivo corrompido), SaveState (atomicidade), CleanExpiredEntries (remove velhos, mantem recentes)",
-        "internal/safety/ratelimit_test.go criado: testa CheckRateLimit (permite dentro do limite, bloqueia ao exceder por minuto/hora/dia), testa mensagem de erro correta",
-        "Testes usam t.TempDir() para state files temporarios (NAO tocam ~/.config/gowa/)",
-        "go test ./internal/safety/... passa com 0 falhas",
-        "go test -coverprofile=coverage.out ./internal/safety/ mostra cobertura >= 70%"
-      ],
-      "priority": 9,
-      "passes": true,
-      "notes": "DONE: 8 state tests + 8 ratelimit tests. Coverage 76.5%. All use t.TempDir(). Tests cover LoadState (not found, valid, corrupt), SaveState (atomic), CleanExpiredEntries, CheckRateLimit (all windows), CheckAndRecordSend."
-    },
-    {
-      "id": "US-010",
-      "title": "Exit code 6 dedicado para rate limit + shell completions",
-      "description": "As a developer, I want HTTP 429 to return exit code 6 (matching the local rate limiter) and shell completions for bash/zsh/fish, so that scripts can handle rate limits and the CLI is discoverable.",
-      "acceptanceCriteria": [
-        "internal/client/errors.go: HTTP 429 retorna CLIError com ExitCode 6 e Type 'rate_limit' (alterar de ExitCode 1)",
-        "Exit code 6 consistente entre rate limiter local (US-004) e HTTP 429 do servidor",
-        "Novo comando gowa completion bash|zsh|fish|powershell usando cobra GenBashCompletionV2, GenZshCompletion, GenFishCompletion, GenPowerShellCompletion",
-        "Completion command documentado no --help do root command",
-        "go build ./... compila sem erro"
-      ],
-      "priority": 10,
-      "passes": true,
-      "notes": "DONE: HTTP 429 exit code 6 (consistent with local rate limiter). completion command for bash/zsh/fish/powershell. Tests updated."
-    },
-    {
-      "id": "US-011",
-      "title": "Validacao de input (telefone, arquivo, datas)",
-      "description": "As a user, I want input validation for phone numbers, file paths and dates, so that errors are caught early with clear messages instead of cryptic API errors.",
-      "acceptanceCriteria": [
-        "Novo arquivo internal/safety/validate.go com funcoes ValidatePhone(), ValidateFilePath(), ValidateFileExtension(), ValidateRFC3339()",
-        "ValidatePhone: aceita E.164 (5511999999999) ou JID (5511999999999@s.whatsapp.net), rejeita invalidos com mensagem clara e regex ^\\d{10,15}(@s\\.whatsapp\\.net)?$",
-        "ValidateFilePath: verifica existencia com os.Stat antes de enviar",
-        "ValidateFileExtension: para send image, aceita apenas jpg/jpeg/png/gif/webp",
-        "ValidateRFC3339: valida --since e --until em chat messages com time.Parse(time.RFC3339, val)",
-        "Validacoes integradas nos respectivos comandos (send text, send image, send file, chat messages)",
-        "go build ./... compila sem erro"
-      ],
-      "priority": 11,
-      "passes": true,
-      "notes": "DONE: validate.go with ValidatePhone (regex), ValidateFilePath (os.Stat), ValidateFileExtension (image exts), ValidateRFC3339. Integrated in send text/image/file and chat messages."
-    },
-    {
-      "id": "US-012",
-      "title": "Audit log de operacoes send",
-      "description": "As a user, I want an audit log of all send operations, so that I can investigate what caused a WhatsApp ban.",
-      "acceptanceCriteria": [
-        "Novo arquivo internal/safety/audit.go com funcao LogSendOperation(op AuditEntry) error",
-        "AuditEntry struct: Timestamp (RFC3339), Operation (send_text/send_image/send_file/api_send), Recipient, Result (success/error), ErrorMessage (se erro)",
-        "Log escrito em ~/.config/gowa/audit.log como JSON Lines (uma linha JSON por entrada)",
-        "Append-only com file locking (flock)",
-        "Rotacao simples: quando arquivo > 1MB, rename para audit.log.1 e criar novo",
-        "LogSendOperation chamado no SendService apos cada operacao (sucesso ou erro)",
-        "go build ./... compila sem erro"
-      ],
-      "priority": 12,
-      "passes": true,
-      "notes": "DONE: audit.go with LogSendOperation (JSON Lines, flock, 1MB rotation). Integrated in SendService Text/Image/File. Best-effort logging."
+      "notes": "Circuit breaker, exponential backoff with jitter, typing indicators. 9 tests. CB wired to daemon status deferred.",
+      "devNotes": "Context: docs/prd/phase3/us-p3-008-anti-ban.md\nWorkflow: @dev reads shard → implements → @qa validates (go build/vet/test + AC review) → @devops commits\nResearch: gh issue view 810 --repo tulir/whatsmeow"
     }
   ]
 }

@@ -6,7 +6,7 @@ Replace the external GOWA REST API dependency with the embedded whatsmeow librar
 
 **Target:** Single Go binary that an AI agent can use to send/receive WhatsApp messages without any infrastructure setup.
 
-**Scope:** 8 user stories, 3 implementation phases (Foundation, Daemon, Integration), estimated 6-9 hours of development time.
+**Scope:** 6 user stories (MVP), with 2 deferred to Phase 3.1, 3 implementation phases (Foundation, Daemon, Integration), estimated 14-18 hours of development time.
 
 ---
 
@@ -52,6 +52,23 @@ gowa daemon (auto-managed background process)
 WhatsApp Servers
 ```
 
+### Prior Art & Validation
+
+This architecture is validated by multiple production projects:
+
+- **vicentereig/whatsapp-cli** (107 stars) — Nearly identical approach: Go + whatsmeow + SQLite + CLI + JSON output for AI agents. Validates the entire embedded whatsmeow pattern. Does NOT have a daemon (gowa-cli's differentiator).
+- **GoClaw** (sausheong/goclaw) — AI agent gateway using whatsmeow + SQLite. Validates single-binary + whatsmeow pattern.
+- **gopls** (golang.org/x/tools) — Uses the exact daemon + Unix socket + auto-start + idle shutdown pattern proposed here. Reference implementation for daemon architecture.
+- **Evolution API** — Production-grade Go server using whatsmeow at scale. Validates whatsmeow for high-volume messaging.
+
+### Key Lessons from Prior Art
+
+1. **Consumer-defined interfaces** (from whatsapp-cli) — Define `WhatsAppClient` and `MessageStore` interfaces at the consumer level, not the provider. Enables clean mock testing.
+2. **Composite PK for messages** — WhatsApp message IDs are only unique within a chat. Must use `PRIMARY KEY (id, chat_jid)`, not `id TEXT PRIMARY KEY`.
+3. **UPSERT with COALESCE** — Message metadata arrives incrementally (history sync partial, real-time fills gaps). Use COALESCE in UPSERT to preserve non-empty values.
+4. **whatsmeow version pinning is critical** — WebSocket auth failures resolved by version bumps. Pin to known-good commit hash.
+5. **Daemon spawn via os/exec** — Go does not support safe fork(). Use `exec.Command(os.Args[0], "daemon", "start", "--foreground")` with `SysProcAttr{Setsid: true}`.
+
 ---
 
 ## Solution: Embedded whatsmeow with Lazy Daemon
@@ -69,10 +86,12 @@ The CLI supports three operating modes, selected automatically based on configur
 - Latency: < 100ms per command
 
 **Mode 2: On-demand (fallback for occasional use)**
-- Activated when daemon is not running AND `--no-daemon` flag is set
+- Activated when daemon is not running AND `--direct` flag is set
 - Connect to WhatsApp, perform operation, disconnect (~3-5s overhead per command)
 - Higher ban risk if used frequently (>10 connects/hour triggers WhatsApp rate limiting)
 - Suitable for one-off sends, not for polling chat history
+
+> **Note:** Mode 2 is discouraged and may be deferred to Phase 3.1. The daemon pattern (Mode 1) is strongly recommended. On-demand mode increases ban risk and adds implementation complexity.
 
 **Mode 3: REST API (backward compatible)**
 - Activated when `--api-url` is configured to a non-default URL
@@ -85,7 +104,7 @@ The CLI supports three operating modes, selected automatically based on configur
 ```
 if --api-url is set AND != "http://localhost:3000" → Mode 3 (REST API)
 else if daemon is running (check Unix socket) → Mode 1 (Daemon, connect via socket)
-else if --no-daemon flag → Mode 2 (On-demand, connect/disconnect per command)
+else if --direct flag → Mode 2 (On-demand, connect/disconnect per command)
 else → auto-start daemon in background, wait up to 10s, then Mode 1
 ```
 
@@ -117,6 +136,25 @@ require (
 - Requires CGo (`CGO_ENABLED=1`) which complicates cross-compilation
 - Requires a C compiler on every build machine
 - Would increase build complexity for a CLI tool
+
+**CRITICAL: Go 1.25+ Required**
+whatsmeow bumped minimum Go version to 1.25 in commit `6bd7aa00` (February 2026). The gowa-cli currently uses Go 1.24 — **must upgrade go.mod to Go 1.25** before starting Phase 3.
+
+### Logging Strategy
+
+Use Go's `log/slog` (stdlib since Go 1.21) for all daemon logging:
+
+```go
+// Daemon mode: structured JSON logs
+slog.SetDefault(slog.New(slog.NewJSONHandler(logFile, &slog.HandlerOptions{Level: slog.LevelInfo})))
+slog.Info("connected to WhatsApp", "jid", deviceJID, "mode", "daemon")
+```
+
+**Log content policy:**
+- NEVER log message text content or crypto keys
+- Log JIDs, operation types, error codes, latencies
+- Use `log/slog` for structured JSON output (required for log aggregation)
+- Daemon log rotation: use `gopkg.in/natefinish/lumberjack.v2` (5MB, 2 backups)
 
 ### New Package Structure
 
@@ -150,7 +188,7 @@ cmd/
 
 ```
 cmd/
-  root.go                   # Add mode selection logic in PersistentPreRunE, --no-daemon flag
+  root.go                   # Add mode selection logic in PersistentPreRunE, --direct flag
   send.go                   # Use Messenger interface instead of direct service.SendService
   chat.go                   # Add --unread, chat read, chat search subcommands
   device.go                 # Dual-mode: whatsmeow direct or REST fallback
@@ -179,11 +217,26 @@ internal/
 | `internal/msgstore/schema.sql` | NEW | Embedded DDL |
 | `cmd/pair.go` | NEW | QR/phone pairing command |
 | `cmd/daemon.go` | NEW | Daemon management command |
-| `cmd/root.go` | MODIFIED | Mode selection, --no-daemon flag |
+| `cmd/root.go` | MODIFIED | Mode selection, --direct flag |
 | `cmd/send.go` | MODIFIED | Messenger interface |
 | `cmd/chat.go` | MODIFIED | Local SQLite queries, new subcommands |
 | `cmd/device.go` | MODIFIED | Dual-mode support |
 | `internal/config/config.go` | MODIFIED | New config keys |
+
+### CLI Exit Codes
+
+Phase 3 preserves all existing exit codes and adds one new code for session expiry:
+
+| Code | Meaning | When |
+|------|---------|------|
+| 0 | Success | Command completed successfully |
+| 1 | General error / parse error | Unexpected errors, malformed input |
+| 2 | Usage error / bad input | Invalid phone number, missing required flags |
+| 3 | Authentication error | REST API auth failure (basic auth credentials) |
+| 4 | Resource not found | Device or chat not found |
+| 5 | Server error / connection error | REST API unreachable, daemon connection failed |
+| 6 | Rate limited | Server-side 429 or local rate limiter triggered |
+| 7 | Session expired | WhatsApp session invalid, needs re-pairing. Run `gowa pair` again. Distinct from exit code 3 (REST auth error). |
 
 ---
 
@@ -199,6 +252,17 @@ internal/
 
 ```go
 // internal/whatsapp/client.go
+
+// WhatsAppClient defines the interface for testing/mocking whatsmeow operations
+type WhatsAppClient interface {
+    Connect(ctx context.Context) error
+    Disconnect()
+    SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error)
+    SendImage(ctx context.Context, to, path, caption string) (*SendResult, error)
+    SendFile(ctx context.Context, to, path string) (*SendResult, error)
+    IsConnected() bool
+    IsAuthenticated() bool
+}
 
 type WaClient struct {
     client    *whatsmeow.Client
@@ -237,6 +301,67 @@ func (w *WaClient) OnMessage(handler func(evt *events.Message))
 func (w *WaClient) OnHistorySync(handler func(evt *events.HistorySync))
 func (w *WaClient) OnOfflineSyncComplete(handler func(count int))
 ```
+
+> **Implementation note:** Use `client.ConnectContext(ctx)` (not `Connect()`). The `Connect()` method uses a background context internally. `ConnectContext(ctx)` accepts your context for proper cancellation/timeout propagation.
+
+**Presence Management (CRITICAL):**
+
+On daemon connect, the client MUST set presence to "unavailable":
+```go
+client.SendPresence(types.PresenceUnavailable)
+```
+
+**Why:** If the daemon connects with "available" presence + keepalive, the user's phone and other devices will STOP receiving push notifications for new messages. Setting "unavailable" preserves normal notification behavior on all other devices. This is confirmed by community testing (whatsmeow discussion #1070).
+
+**Rule:** The daemon should NEVER set presence to "available" unless explicitly requested by the user.
+
+**Goroutine Safety (CRITICAL):**
+
+All goroutines handling whatsmeow events or message processing MUST use `recover()`:
+```go
+go func() {
+    defer func() {
+        if r := recover(); r != nil {
+            slog.Error("panic in event handler", "panic", r, "stack", string(debug.Stack()))
+        }
+    }()
+    // handle event...
+}()
+```
+
+**Why:** whatsmeow issue #964 documents a nil pointer panic in `SessionCipher.Encrypt` during retry receipt handling that crashes the entire process. Without recovery, the daemon dies silently.
+
+**Post-Pairing Warm-up (IMPORTANT):**
+
+After fresh QR/phone pairing, the first outbound message to some contacts may appear "sent" but never arrives on the recipient's device. This is a Signal Protocol session ratchet issue — the session needs an inbound message to fully sync.
+
+**Mitigation:**
+1. After pairing, wait for history sync to complete before allowing sends
+2. Display warning: "Fresh session — first messages to some contacts may not deliver until they message you"
+3. Implement a `warm_up_complete` flag that becomes true after first successful inbound message reception
+
+**Evidence:** whatsmeow issues #1095, #984, #993.
+
+**whatsmeow API Mapping (validated from source code):**
+
+| WaClient Method | whatsmeow Real API | Notes |
+|---|---|---|
+| `Connect(ctx)` | `client.ConnectContext(ctx)` | NOT `Connect()` |
+| `Disconnect()` | `client.Disconnect()` | Exact match |
+| `IsConnected()` | `client.IsConnected()` | Exact match |
+| `IsAuthenticated()` | `client.Store.ID != nil` | No direct method — check Store |
+| `NeedsPairing()` | `client.Store.ID == nil` | Inverse of IsAuthenticated |
+| `SendText(ctx,to,msg,reply)` | `client.SendMessage(ctx, JID, *waE2E.Message)` | Needs JID parse + protobuf build |
+| `SendImage(ctx,to,path,caption)` | `client.Upload(ctx, bytes, MediaImage)` + `SendMessage` | 2-step: upload then send |
+| `SendFile(ctx,to,path)` | `client.Upload(ctx, bytes, MediaDocument)` + `SendMessage` | 2-step: upload then send |
+| `GetQRChannel(ctx)` | `client.GetQRChannel(ctx)` | Exact match — call BEFORE Connect |
+| `PairPhone(ctx,phone)` | `client.PairPhone(ctx, phone, true, PairClientChrome, "Chrome (Linux)")` | 4 extra params with defaults |
+
+**JID conversion:** whatsmeow uses `types.JID` struct, not strings. Use `types.NewJID(phone, types.DefaultUserServer)` or `types.ParseJID(jidString)`.
+
+**SendResult mapping:** whatsmeow returns `SendResponse{ID, Timestamp, ServerID, Sender}`. Map to our `SendResult{MessageID: string(resp.ID), Timestamp: resp.Timestamp.Unix(), Status: "sent"}`.
+
+**MIME type detection:** whatsmeow requires `Mimetype` field on ImageMessage/DocumentMessage. Use `mime.TypeByExtension(filepath.Ext(path))` or `http.DetectContentType(data)`.
 
 **SendResult struct** (replaces `service.SendResult`):
 ```go
@@ -285,6 +410,16 @@ client.Store.Platform = "GOWA CLI"
 - Image/file sending requires uploading media first via `client.Upload()`, then sending the message with the upload response
 - All whatsmeow errors should be wrapped into CLIError types for consistent error handling
 
+**whatsmeow Issues to Watch:**
+
+| Issue | Impact | Action |
+|---|---|---|
+| #1081 (tctoken lifecycle) | Fixes Error 463 — messages silently not delivered to some contacts | **Upgrade immediately when merged** |
+| #1027 (PN-to-LID migration) | Messages appear "delivered" but never seen by recipient | Log per-device encryption success; don't trust receipts alone |
+| #810 (account risk warning) | Accounts warned/banned even with low volume | Anti-ban measures (US-P3-008) are critical |
+| #964 (nil SenderChainKey panic) | Crashes the process | `recover()` in all goroutines (see Goroutine Safety above) |
+| #1085 (data race in FrameSocket) | Race condition during reconnect | Run with `-race` during development |
+
 ---
 
 ### US-P3-002: Message Store (SQLite)
@@ -300,7 +435,7 @@ client.Store.Platform = "GOWA CLI"
 ```sql
 -- Messages table
 CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,              -- WhatsApp message ID (from events.Message.Info.ID)
+    id TEXT NOT NULL,                 -- WhatsApp message ID (from events.Message.Info.ID)
     chat_jid TEXT NOT NULL,           -- chat JID (user or group)
     sender_jid TEXT NOT NULL,         -- sender JID (same as chat_jid for 1:1)
     timestamp INTEGER NOT NULL,       -- Unix timestamp (seconds)
@@ -311,7 +446,9 @@ CREATE TABLE IF NOT EXISTS messages (
     is_from_me INTEGER NOT NULL DEFAULT 0,
     is_read INTEGER NOT NULL DEFAULT 0,
     reply_to TEXT,                    -- replied message ID (if reply)
-    raw_json TEXT                     -- full event as JSON for future use/debugging
+    raw_json TEXT,                    -- full event as JSON for future use/debugging
+    PRIMARY KEY (id, chat_jid),
+    FOREIGN KEY (chat_jid) REFERENCES chats(jid)
 );
 
 -- Chats table
@@ -364,6 +501,8 @@ CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
 END;
 ```
+
+> **v1 Simplification:** FTS5 is deferred to Phase 3.1. Use `LIKE` queries for text search in v1. The schema includes FTS5 definitions for reference but implementation should use simple LIKE queries initially.
 
 **Interface:**
 
@@ -436,6 +575,11 @@ func (s *MsgStore) GetContacts(limit int) ([]*Contact, error)
 func (s *MsgStore) SearchContacts(query string, limit int) ([]*Contact, error)
 ```
 
+**UPSERT Strategy (from whatsapp-cli validation):**
+- Use `INSERT ... ON CONFLICT(id, chat_jid) DO UPDATE SET` with `COALESCE` for preserving non-empty values
+- Message metadata arrives incrementally (history sync provides partial data, real-time events fill gaps)
+- Chat name UPSERT must avoid overwriting friendly names with raw JIDs
+
 **SQLite Configuration:**
 ```go
 // On database open:
@@ -466,6 +610,45 @@ db.SetMaxOpenConns(1)                      // SQLite doesn't benefit from multip
 - [ ] WAL mode enabled for concurrent access from daemon + potential future reads
 - [ ] Close() properly closes the database connection
 - [ ] Unit tests with in-memory SQLite (`:memory:`)
+
+**History Sync Integration (from whatsmeow deep dive):**
+
+History sync arrives via `events.HistorySync` with `Data.Conversations[]` containing `Messages[]`. Each message is a `WebMessageInfo` that must be parsed via `client.ParseWebMessage(chatJID, webMsg)` to get a standard `events.Message`.
+
+**Sync types and when they fire:**
+
+| Type | When | Volume |
+|------|------|--------|
+| `INITIAL_BOOTSTRAP` | First pairing | Recent messages, arrives in chunks |
+| `FULL` | After bootstrap | Older messages, can take minutes to hours |
+| `RECENT` | On reconnect | Missed messages only |
+| `ON_DEMAND` | Manual request via `BuildHistorySyncRequest()` | Specific chat, up to 50 msgs per request |
+| `PUSH_NAME` | During sync | Contact names only, no messages |
+
+**Critical implementation details:**
+1. History sync arrives in **chunks** (`ChunkOrder` field). Process sequentially, track `Progress` (0-100%).
+2. **Media keys EXPIRE** — WhatsApp media URLs are temporary. Download media ASAP during sync or the URLs return 404 later. Use `client.Download(ctx, mediaMsg)` which handles re-fetching.
+3. **Full history sync is NOT re-requestable** after initial pairing. Only per-chat on-demand requests (`BuildHistorySyncRequest`) are available afterward.
+4. Use `ParseWebMessage()` to convert `WebMessageInfo` → `events.Message` for uniform processing between real-time and history sync messages.
+5. **UPSERT is mandatory** — same message can arrive from both history sync (partial metadata) and real-time event (full metadata). Use `INSERT ON CONFLICT DO UPDATE` with `COALESCE` to merge data.
+6. The `historySyncNotifications` channel has a buffer of 32. Processing must not block or messages will be lost.
+
+**Message type extraction pattern:**
+```go
+msg := evt.Message
+switch {
+case msg.GetConversation() != "":           // Simple text
+case msg.GetExtendedTextMessage() != nil:   // Text with links/mentions
+case msg.GetImageMessage() != nil:          // Image
+case msg.GetVideoMessage() != nil:          // Video
+case msg.GetDocumentMessage() != nil:       // Document/file
+case msg.GetAudioMessage() != nil:          // Audio (check .GetPTT() for voice note)
+case msg.GetStickerMessage() != nil:        // Sticker
+case msg.GetContactMessage() != nil:        // Contact card
+case msg.GetLocationMessage() != nil:       // Location
+case msg.GetReactionMessage() != nil:       // Reaction (emoji)
+}
+```
 
 ---
 
@@ -584,6 +767,54 @@ $ gowa pair --force
 - [ ] Daemon is stopped if running before pairing starts
 - [ ] Exit code 1 on timeout, exit code 0 on success
 
+**QR Code Timing (from whatsmeow source):**
+
+`GetQRChannel()` MUST be called BEFORE `Connect()`. It returns a buffered channel (size 8) of `QRChannelItem`:
+- First QR code: **60 seconds** display time
+- Subsequent QR codes: **20 seconds** each
+- Typically **6 QR codes** = ~160 seconds total before timeout
+- Terminal events: `"success"`, `"timeout"`, `"error"`, `"client-outdated"`, `"scanned-without-multidevice"`
+
+```go
+qrChan, _ := client.GetQRChannel(ctx)
+err := client.Connect()
+
+for evt := range qrChan {
+    switch evt.Event {
+    case "code":
+        qrterminal.GenerateHalfBlock(evt.Code, qrterminal.M, os.Stderr)
+    case "success":
+        return nil // Paired!
+    case "timeout":
+        return fmt.Errorf("QR pairing timed out after ~160 seconds")
+    }
+}
+```
+
+**Phone Pairing (PairPhone) Details:**
+
+`PairPhone()` must be called AFTER `Connect()` and after receiving the first QR event. Parameters:
+```go
+code, err := client.PairPhone(ctx, phoneNumber, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+// code = "XXXX-XXXX" (8-char linking code)
+// User enters this code on WhatsApp phone app → Settings → Linked Devices → Link with Phone Number
+```
+
+The `PairClientChrome` constant makes the linked device appear as "Chrome" in WhatsApp's linked devices list. This is the recommended disguise for unofficial clients.
+
+**Session Check After Pairing:**
+- `client.Store.ID == nil` → needs pairing
+- `client.Store.ID != nil` → already paired, just call `ConnectContext(ctx)`
+- Session is auto-persisted by whatsmeow's sqlstore — no manual save needed
+- `Disconnect()` closes WebSocket but preserves session
+- `Logout()` sends unlink IQ + deletes local session
+
+**Auto-reconnect behavior:**
+- Enabled by default with exponential backoff (N * 2 seconds)
+- Keepalive pings every 20-30 seconds with 10-second response deadline
+- Force reconnect after 3 minutes of keepalive failures
+- Does NOT auto-reconnect after: explicit Disconnect(), Logout(), or PermanentDisconnect events (ban, outdated, device removed)
+
 ---
 
 ### US-P3-004: Daemon Process Management
@@ -652,6 +883,22 @@ gowa daemon status
   3. Display: running/stopped, PID, uptime, WhatsApp connected/disconnected,
      messages stored, last activity timestamp, idle timeout remaining
 
+**`gowa daemon status --json` output:**
+```json
+{
+  "running": true,
+  "pid": 12345,
+  "uptime_seconds": 3600,
+  "whatsapp_connected": true,
+  "messages_stored": 1234,
+  "last_activity": "2026-03-20T15:30:00Z",
+  "idle_timeout_remaining": "25m30s",
+  "circuit_breaker": "closed",
+  "mode": "daemon",
+  "db_size_bytes": 5242880
+}
+```
+
 gowa daemon logs
   1. Tail daemon.log (last 50 lines, or --follow for streaming)
 ```
@@ -686,6 +933,37 @@ gowa daemon logs
 // Error format:
 // {"jsonrpc": "2.0", "error": {"code": -32601, "message": "Method not found"}, "id": 1}
 ```
+
+**Socket Authentication (P0 security requirement):**
+On daemon start, generate a random 32-byte token and write to `~/.config/gowa/daemon.token` (0600). Every JSON-RPC request from the CLI MUST include this token in a `_token` field. The daemon rejects requests with missing or invalid tokens.
+
+```go
+// CLI side (daemon/client.go)
+token, _ := os.ReadFile(filepath.Join(configDir, "daemon.token"))
+request := map[string]any{
+    "jsonrpc": "2.0",
+    "method":  method,
+    "params":  params,
+    "id":      1,
+    "_token":  string(token),
+}
+```
+
+**Input Re-validation (P0 security requirement):**
+The daemon server MUST re-validate ALL inputs using `internal/safety/` functions before processing. Never trust the CLI client — treat the socket as an untrusted boundary.
+
+**Daemon spawn mechanism:**
+Use `os/exec` (NOT fork). Go does not support safe fork() due to goroutine pre-initialization.
+```go
+cmd := exec.Command(os.Args[0], "daemon", "start", "--foreground")
+cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+cmd.Stdout = logFile
+cmd.Stderr = logFile
+cmd.Start()
+```
+
+**Crash recovery for CLI clients:**
+If the daemon crashes while processing a `send.text` RPC, the CLI receives a broken pipe. The CLI MUST implement retry-once semantics: detect broken pipe, attempt to auto-restart daemon (if auto-start enabled), retry the command once. If the second attempt fails, report the error to the user.
 
 **RPC Methods:**
 
@@ -739,9 +1017,51 @@ gowa daemon logs
 - [ ] Log file with rotation (5MB max, 2 backups)
 - [ ] Daemon reconnects on WhatsApp disconnect (with exponential backoff)
 
+**Daemon Event Handler — Required Events (from whatsmeow source analysis):**
+
+The daemon event handler uses `client.AddEventHandler(func(evt any))` with type switch. Events are classified by priority:
+
+**MUST handle (critical for daemon operation):**
+
+| Event | Action |
+|-------|--------|
+| `*events.Connected` | Set status=connected, log JID |
+| `*events.Disconnected` | Set status=disconnected (auto-reconnect handles recovery) |
+| `*events.LoggedOut` | **DELETE session**, alert user to re-pair. Exit code 7. |
+| `*events.TemporaryBan` | Log ban code + duration. Do NOT reconnect until `Expire` elapses. Codes: 101=too many non-contacts, 102=blocked by users, 103=too many groups, 104=same message spam, 106=broadcast abuse |
+| `*events.StreamReplaced` | Another client connected. Stop daemon gracefully. |
+| `*events.ClientOutdated` | Update required. Log error, stop daemon. |
+| `*events.ConnectFailure` | Log reason code. Codes: 401=logged out, 402=temp banned, 403=primary gone, 405=outdated, 406=banned, 500/503=server error |
+| `*events.Message` | Save to msgstore, update chat last_message_time |
+| `*events.HistorySync` | Process conversations/messages, save to msgstore (see US-P3-002) |
+
+**SHOULD handle (important for quality):**
+
+| Event | Action |
+|-------|--------|
+| `*events.Receipt` | Track delivery/read status. Types: `""` (delivered), `"read"`, `"played"` |
+| `*events.KeepAliveTimeout` | Log warning with `ErrorCount` and `LastSuccess` |
+| `*events.KeepAliveRestored` | Log recovery |
+| `*events.OfflineSyncPreview` | Log expected count: `Total`, `Messages`, `Receipts` |
+| `*events.OfflineSyncCompleted` | Log completed count, set sync_complete flag |
+| `*events.UndecryptableMessage` | Log warning. Auto-retry is handled by whatsmeow internally. |
+
+**Reconnect decision pattern:**
+```go
+// Check if event is a permanent disconnect (no auto-reconnect)
+if _, ok := evt.(events.PermanentDisconnect); ok {
+    // LoggedOut, TemporaryBan, StreamReplaced, ClientOutdated, ConnectFailure, CATRefreshError
+    // Do NOT auto-reconnect. Handle based on specific type.
+    return
+}
+// For plain Disconnected, whatsmeow auto-reconnects by default
+```
+
 ---
 
 ### US-P3-005: Auto-Start Daemon from CLI
+
+> **⚠️ DEFERRED TO PHASE 3.1** — Auto-start adds complexity and edge cases (10s timeout, fallback chains, mode resolution). For v1, users run `gowa daemon start` manually. The daemon start message should clearly say: "Daemon started. It will auto-shutdown after 30min of inactivity."
 
 **As a user, I want the daemon to start automatically when I run any gowa command so that I don't need to manage it manually.**
 
@@ -791,7 +1111,7 @@ func resolveMode(cfg *config.Config, cmd *cobra.Command) (OperatingMode, error) 
         return ModeDaemon, nil
     }
 
-    // 3. No daemon, explicit --no-daemon flag
+    // 3. No daemon, explicit --direct flag
     noDaemon, _ := cmd.Flags().GetBool("no-daemon")
     if noDaemon {
         return ModeOnDemand, nil
@@ -827,7 +1147,7 @@ rootCmd.PersistentFlags().Bool("no-daemon", false, "Use on-demand connection (no
 **Acceptance Criteria:**
 - [ ] First `gowa send text --to X "Hello"` auto-starts daemon if not running
 - [ ] Subsequent commands connect to running daemon instantly (< 100ms)
-- [ ] `--no-daemon` flag forces on-demand mode (no daemon started)
+- [ ] `--direct` flag forces on-demand mode (no daemon started)
 - [ ] `--api-url http://other:3000` forces REST mode
 - [ ] Default `--api-url http://localhost:3000` does NOT force REST mode (uses daemon)
 - [ ] Clear error if daemon fails to start (e.g., "No session found. Run 'gowa pair' first.")
@@ -850,6 +1170,7 @@ type Messenger interface {
     SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error)
     SendImage(ctx context.Context, to, file, caption string) (*SendResult, error)
     SendFile(ctx context.Context, to, file string) (*SendResult, error)
+    io.Closer  // Required for DirectMessenger disconnect and DaemonMessenger socket cleanup
 }
 
 // SendResult is the unified result struct
@@ -956,6 +1277,8 @@ func randomBatchDelay(cfg *config.Config) time.Duration {
 
 ### US-P3-007: Adapt Chat Commands for Local SQLite
 
+> **⚠️ DEFERRED TO PHASE 3.1** — Chat enhancements (FTS5 search, `chat read`, `chat search`, unread tracking) are valuable but not MVP. For v1, existing `chat list` and `chat messages` commands work via the Messenger/daemon interface. Local SQLite queries for offline access come in Phase 3.1.
+
 **As a user, I want to query my chat history from local storage so that I can see messages instantly without server round-trips.**
 
 **New and modified subcommands:**
@@ -980,11 +1303,18 @@ gowa chat search "keyword" --limit 20       # Limit search results
 **Chat query abstraction** (similar to Messenger pattern):
 
 ```go
+type MessageQuery struct {
+    JID    string
+    Limit  int
+    Since  string
+    Until  string
+    Search string
+}
+
 type ChatQuerier interface {
-    ListChats(limit int, search string, unreadOnly bool) ([]*Chat, error)
-    GetMessages(jid string, limit int, since, until, search string) ([]*Message, error)
-    MarkRead(jid string) error
-    SearchMessages(query string, limit int) ([]*Message, error)
+    GetMessages(ctx context.Context, q MessageQuery) ([]*Message, error)
+    GetChats(ctx context.Context, limit int, unreadOnly bool) ([]*Chat, error)
+    SearchMessages(ctx context.Context, query string, limit int) ([]*Message, error)
 }
 
 // DaemonChatQuerier - queries daemon via socket
@@ -1154,6 +1484,19 @@ func (d *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo str
 // In REST mode: existing behavior (check in HTTP client.do())
 ```
 
+**Machine-parseable rate limit errors:**
+Rate limit error responses MUST include a numeric `retry_after_seconds` field:
+```json
+{
+  "type": "rate_limit",
+  "code": 6,
+  "message": "Rate limit exceeded (30/hour). Wait 45 seconds.",
+  "recovery": "Wait 45 seconds before sending again, or check limits with: gowa send text --dry-run",
+  "retry_after_seconds": 45
+}
+```
+This allows AI agents to programmatically wait the correct duration instead of parsing human-readable text.
+
 **Measure 8: Never auto-reconnect aggressively**
 ```go
 // When WhatsApp sends a disconnect signal:
@@ -1185,6 +1528,40 @@ All config keys also available as environment variables with `GOWA_` prefix:
 - `GOWA_RECONNECT_MAX_ATTEMPTS=10`
 - `GOWA_RECONNECT_BACKOFF_MAX=5m`
 
+**Community-Validated Anti-Ban Intelligence (from whatsmeow discussions/issues):**
+
+**Key insight: Ban detection is BEHAVIORAL, not volume-based.** One user sent 1,000 messages to themselves without any ban. Another got banned sending 30 messages to non-contacts with 30-second delays. The distinction is WHO you message, not HOW MANY.
+
+**Validated ban triggers (ranked by risk):**
+
+| Trigger | Risk | Source |
+|---------|------|--------|
+| Messaging numbers NOT in recipient's contacts | CRITICAL | Discussion #199 |
+| Same message body to many recipients | HIGH | Discussion #199, issue #810 |
+| Creating groups with non-contacts | HIGH | TempBanReason code 103 |
+| Being blocked by multiple recipients | HIGH | TempBanReason code 102 |
+| Using VoIP/virtual numbers | HIGH | Issue #14 |
+| Just being connected idle (no sends) | LOW but reported | Issue #810 |
+
+**Validated safe patterns:**
+1. **Only respond to incoming messages** — never initiate to non-contacts
+2. **Let the other party message first** — dramatically reduces ban risk
+3. **Meta Verified** on business accounts reportedly stops warnings
+4. **Single known recipient** at high volume is safe (internal use case)
+
+**TLS Fingerprinting Risk (discussion #1088):**
+Go's `crypto/tls` produces a detectable "Go signature" in TLS handshakes. Community is discussing using uTLS to impersonate Chrome's TLS fingerprint. Not yet implemented in mainline whatsmeow. **Monitor this discussion** — if WhatsApp starts fingerprinting TLS, this becomes a critical issue.
+
+**tctoken Monitoring (issue #1081):**
+whatsmeow's tctoken (privacy token) implementation is incomplete. Issue #1081 implements full lifecycle (bucket expiration, proactive fetch, issuance). Without this fix, Error 463 can silently prevent message delivery to specific contacts. **Upgrade whatsmeow immediately when #1081 merges.**
+
+**Additional anti-ban measure for daemon:**
+```go
+// On daemon connect, set presence to "unavailable" to avoid detection
+// as an always-online bot and to preserve phone notifications
+client.SendPresence(types.PresenceUnavailable)
+```
+
 **Acceptance Criteria:**
 - [ ] File lock prevents concurrent whatsmeow instances
 - [ ] Typing indicator sent before text messages (configurable)
@@ -1201,7 +1578,7 @@ All config keys also available as environment variables with `GOWA_` prefix:
 
 ## Implementation Phases
 
-### Phase A: Foundation (sequential, ~2-3 hours)
+### Phase A: Foundation (sequential, ~4-6 hours)
 
 Execute in order (each step depends on the previous):
 
@@ -1217,7 +1594,7 @@ Execute in order (each step depends on the previous):
 
 **Milestone A:** Can pair WhatsApp and send a message directly via whatsmeow (no daemon yet).
 
-### Phase B: Daemon (sequential, ~2-3 hours)
+### Phase B: Daemon (sequential, ~4-5 hours)
 
 | Step | Story | Task | Description |
 |------|-------|------|-------------|
@@ -1231,11 +1608,13 @@ Execute in order (each step depends on the previous):
 
 **Milestone B:** Daemon starts, connects to WhatsApp, receives messages, responds to CLI via socket.
 
-### Phase C: Integration (can parallelize some tasks, ~2-3 hours)
+### Phase C: Integration (can parallelize some tasks, ~3-4 hours)
+
+> **Note:** US-P3-005 and US-P3-007 deferred to Phase 3.1
 
 | Step | Story | Task | Description |
 |------|-------|------|-------------|
-| C1 | US-P3-005 | Modify `cmd/root.go` | Mode selection, --no-daemon flag, RunContext changes |
+| C1 | US-P3-005 | Modify `cmd/root.go` | Mode selection, --direct flag, RunContext changes |
 | C2 | US-P3-006 | Create Messenger interface | DaemonMessenger, DirectMessenger, RESTMessenger |
 | C3 | US-P3-006 | Modify `cmd/send.go` | Use Messenger interface, randomized batch delays |
 | C4 | US-P3-007 | Modify `cmd/chat.go` | ChatQuerier interface, new subcommands (read, search) |
@@ -1246,6 +1625,10 @@ Execute in order (each step depends on the previous):
 | C9 | - | Update docs | Update CLI help text, CLAUDE.md, API-REFERENCE.md |
 
 **Milestone C:** All three modes work transparently. Full backward compatibility with REST API.
+
+**MVP Scope (v1):** 6 stories — US-P3-001, 002, 003, 004, 006, 008
+**Deferred (Phase 3.1):** US-P3-005 (auto-start), US-P3-007 (chat enhancements, FTS5)
+**Total estimated effort:** 14-18 hours
 
 ---
 
@@ -1262,21 +1645,54 @@ These are explicitly out of scope for this phase:
 - **Web UI for QR** - QR only in terminal or PNG file, no web server
 - **Message reactions/polls** - Not in scope for this phase
 - **Contact sync from phone** - Contacts populated from incoming messages and history sync only
+- **Windows support for Unix sockets** - Documented non-goal; Unix/macOS only in v1
+- **FTS5 full-text search** - Deferred to Phase 3.1, use LIKE queries in v1
+- **Auto-start daemon from CLI commands** - Deferred to Phase 3.1, manual `gowa daemon start` in v1
+- **HTTP health endpoint for external monitoring** - Consider for Phase 3.1
+- **Encryption at rest for messages.db** - Consider for Phase 3.1; session.db encryption is P0
 
 ---
 
 ## Risk Assessment
 
 | Risk | Probability | Impact | Mitigation |
-|------|-------------|--------|-----------|
-| WhatsApp account ban from automation detection | Medium | High | Anti-ban measures (US-P3-008): typing indicators, random delays, rate limiter, circuit breaker |
-| Session expiry (7-20 days of inactivity) | High | Low | Detect expiry, show clear "Run `gowa pair` again" message; daemon keeps session alive while running |
-| whatsmeow breaking changes in future versions | Low | Medium | Pin exact dependency version in go.mod; test before upgrading |
-| modernc.org/sqlite performance insufficient | Very Low | Low | Can swap to go-sqlite3 (CGo) later if needed; current use case is < 1000 rows per query |
-| Binary size increase (~25-30MB from whatsmeow + SQLite) | Certain | Low | Acceptable for a self-contained CLI tool; `go build -ldflags="-s -w"` + UPX can reduce to ~15MB |
-| Daemon crash leaves stale socket/PID files | Low | Low | Stale PID detection in daemon start; OS releases flock on process death |
-| WhatsApp protocol changes requiring whatsmeow update | Medium | Medium | whatsmeow community actively maintains compatibility; pin stable version |
-| FTS5 not available in modernc.org/sqlite build | Low | Low | Graceful fallback to LIKE queries; FTS5 is usually included |
+|------|------------|--------|------------|
+| WhatsApp account ban | **HIGH** | HIGH | Anti-ban measures (US-P3-008), rate limiter, typing indicators. **Note:** Risk is identical to Phase 2 — Evolution API also uses whatsmeow internally. Phase 3 does not increase ban risk. See `whatsapp-ban-risk-guide.md` for detailed analysis. Evidence: whatsmeow issue #810, Baileys issue #1869 (March 2026). |
+| whatsmeow breaking changes | MEDIUM | MEDIUM | Pin to specific commit hash, test upgrades in isolation. whatsmeow uses pseudo-versions, not semver. |
+| WhatsApp protocol changes | LOW | HIGH | whatsmeow maintainer (tulir) tracks protocol changes actively. Mautrix/Matrix ecosystem depends on it. |
+| Session expiry during idle | MEDIUM | LOW | Daemon keeps persistent connection. Sessions last 7-20 days without activity. Auto-reconnect handles transient drops. |
+| Binary size increase | LOW | LOW | Estimated 35-45MB raw (whatsmeow + protobuf + modernc.org/sqlite). 20-25MB stripped, 15-18MB with UPX. Acceptable for CLI distribution. |
+| Single-maintainer risk (tulir) | LOW | HIGH | whatsmeow is used by the entire Mautrix/Matrix bridge ecosystem. Community incentive to maintain. 5,600+ stars, 290+ importers. |
+| Platform risk (WhatsApp blocks all unofficial clients) | LOW | CRITICAL | **No true Plan B exists.** Both Phase 2 (GOWA server) and Phase 3 (embedded) depend on whatsmeow. Only escape: official WhatsApp Business Cloud API (paid, requires Meta business registration). Document as accepted risk. |
+
+### Security Considerations (NEW)
+
+**Session data protection:**
+- `session.db` contains WhatsApp device keys and encryption tokens in plaintext SQLite
+- File permissions: `0600` (owner-only read/write) — REQUIRED
+- **P0 recommendation:** Consider SQLCipher or application-level AES-256 encryption for session.db
+- If disk is compromised without encryption at rest, attacker gains full WhatsApp account access
+
+**Unix socket security:**
+- Socket file permissions: `0600` — only the owning user can connect
+- **P0 recommendation:** Add shared-secret authentication: daemon writes random token to `~/.config/gowa/daemon.token` (0600), CLI sends token as first JSON-RPC field. This prevents other same-user processes from controlling WhatsApp
+- Alternative: use `SO_PEERCRED` to verify connecting process UID/PID (Linux only)
+
+**Daemon input validation:**
+- **CRITICAL:** The daemon server MUST re-validate ALL inputs independently of the CLI
+- Phone numbers, file paths, message lengths must be validated using `internal/safety/` package
+- Never trust the socket client — treat it as an untrusted boundary
+
+**Data retention:**
+- `messages.db` grows indefinitely with no cleanup
+- Recommendation: configurable `message_retention_days` (default: 90)
+- Auto-delete messages older than threshold via periodic cleanup
+- Future: `gowa data purge` command for manual cleanup
+
+**Log content policy:**
+- NEVER log message text content or cryptographic keys in `daemon.log`
+- Log: operation types, JIDs, error codes, latencies, connection events
+- Audit log (`audit.log`) already handles send operation recording
 
 ---
 
@@ -1291,6 +1707,9 @@ These are explicitly out of scope for this phase:
 | All existing tests pass | 100% pass rate | `go test ./...` on Phase 3 branch |
 | Backward compatible | `--api-url` still works | `gowa send text --api-url http://gowa:3000 --to X "test"` succeeds |
 | Message storage works | Messages queryable offline | Send messages, stop daemon, `gowa chat messages` still works |
+| Session stability | Daemon maintains connection for 24h+ without unexpected disconnects | Run daemon for 24h, check logs for disconnect/reconnect events |
+| Agent zero-intervention workflow | `gowa pair` (one-time) then all commands work without human input | Script: pair once, then send 10 messages over 2 hours via agent |
+| Ban rate | 0 bans during development and testing | Monitor WhatsApp for "account at risk" warnings during test phase |
 
 ---
 
@@ -1489,3 +1908,210 @@ All daemon IPC uses JSON-RPC 2.0 over Unix domain sockets.
 | `~/.config/gowa/daemon.lock` | 0644 | File lock (flock) |
 | `~/.config/gowa/daemon.log` | 0600 | Daemon logs |
 | `~/.config/gowa/` (directory) | 0700 | All gowa data |
+
+---
+
+## Appendix D: New Commands Reference
+
+### `gowa status`
+
+**Purpose:** Single-screen diagnostic showing session, daemon, and config state with recommended next action.
+
+```
+$ gowa status --json
+{
+  "session": {"paired": true, "jid": "5511999999999@s.whatsapp.net", "expires_in": "12d"},
+  "daemon": {"running": true, "pid": 12345, "uptime": "2h30m", "whatsapp_connected": true},
+  "config": {"path": "~/.config/gowa/config.yaml", "mode": "daemon"},
+  "next_action": null
+}
+
+$ gowa status  (when not paired)
+  Session:  not paired
+  Daemon:   not running
+  Config:   ~/.config/gowa/config.yaml (defaults)
+
+  → Next step: Run 'gowa pair' to link your WhatsApp account.
+```
+
+**Exit codes:** 0 = healthy, 1 = degraded (daemon down or session expiring), 7 = session expired
+
+### `gowa config show`
+
+**Purpose:** Display effective configuration (merged from file + env vars + defaults).
+
+```
+$ gowa config show --json
+{
+  "api_url": "http://localhost:3000",
+  "mode": "daemon",
+  "daemon_idle_timeout": "30m",
+  "typing_indicator": true,
+  "batch_delay_min": 1,
+  "batch_delay_max": 3,
+  "risk_accepted": false
+}
+```
+
+---
+
+## Appendix E: DX Quick Wins Checklist
+
+These items require minimal effort (10-30 min each) and significantly improve developer/agent experience:
+
+- [ ] `gowa status` command (~30 LOC, shows session + daemon + config + next action)
+- [ ] Rename `--direct` to `--direct` (1 line change, better cognitive ergonomics)
+- [ ] Add spinner during daemon auto-start wait (`fmt.Fprintf(os.Stderr, "Starting daemon...")`)
+- [ ] Add confirmation prompt to `gowa pair --force` (skip if `--yes` or `--json` is set)
+- [ ] `gowa config show` command (trivial with Viper `AllSettings()`)
+- [ ] Terminal width check before QR rendering (if < 50 cols, suggest `--qr-file`)
+- [ ] Add `Example` fields to all new Cobra commands (pair, daemon start/stop/status/logs)
+- [ ] Update `rootCmd.Long` to detect mode and show appropriate getting-started guidance
+- [ ] Add `--follow` / `-f` flag to `gowa daemon logs`
+- [ ] Make `gowa pair` accept `--accept-risk` implicitly (user pairing = risk accepted)
+
+---
+
+## Appendix F: Agent Integration Patterns
+
+### Recommended Agent Setup (one-time)
+
+```bash
+# 1. Pair WhatsApp (requires human to scan QR on phone — one-time only)
+gowa pair
+
+# 2. Start daemon (or rely on auto-start in Phase 3.1)
+gowa daemon start
+
+# 3. Verify everything works
+gowa status --json
+
+# 4. For long-running agent sessions, disable idle timeout:
+export GOWA_DAEMON_IDLE_TIMEOUT=0
+```
+
+### Agent Workflow (automated, no human needed)
+
+```bash
+# Check health before operations
+STATUS=$(gowa status --json)
+# If exit code 7: session expired, alert human to re-pair
+
+# Send message
+gowa send text --to 5511999999999 "Hello from agent" --json --accept-risk
+
+# Check for new messages (poll pattern)
+gowa chat list --unread --json
+
+# Read specific conversation
+gowa chat messages 5511999999999@s.whatsapp.net --limit 10 --json
+```
+
+### Error Handling for Agents
+
+| Exit Code | Meaning | Agent Action |
+|-----------|---------|-------------|
+| 0 | Success | Continue |
+| 1 | General error | Log and retry once |
+| 2 | Bad input | Fix input, do not retry |
+| 3 | REST auth error | Check REST credentials |
+| 4 | Not found | Resource doesn't exist |
+| 5 | Server/connection error | Retry with backoff |
+| 6 | Rate limited | Wait `retry_after_seconds` then retry |
+| 7 | Session expired | Alert human to run `gowa pair` |
+
+### Known Limitations for Agents
+
+1. **QR pairing requires human interaction** — WhatsApp protocol limitation. Agent must pause and instruct user.
+2. **No message streaming** — Agents must poll with `gowa chat list --unread`. No watch/stream command in v1.
+3. **Daemon idle timeout** — Default 30min. Set `GOWA_DAEMON_IDLE_TIMEOUT=0` for long agent sessions.
+4. **First command latency** — If daemon is not running, first command takes 5-10s (daemon startup + WhatsApp connect).
+
+---
+
+## Appendix G: Revision History
+
+| Date | Version | Changes |
+|------|---------|---------|
+| 2026-03-19 | 1.0 | Initial PRD |
+| 2026-03-21 | 2.0 | Major revision based on 17-agent research: viability validation, security hardening, DX improvements, scope optimization. Key changes: risk probability HIGH, estimativa 14-18h, composite PK fix, 2 stories deferred, socket authentication added, structured logging, exit code 7, prior art section, agent integration patterns. |
+| 2026-03-21 | 2.1 | whatsmeow deep dive integration: Go 1.25 requirement, ConnectContext, presence management, goroutine safety, post-pairing warm-up, API mapping table, event handler classification, history sync details, community anti-ban intelligence, error→CLIError mapping, Appendix H reference. Based on 8 research agents analyzing whatsmeow source, issues, discussions. |
+
+---
+
+## Appendix H: whatsmeow Technical Reference
+
+> This appendix summarizes findings from 8 deep-dive research agents that analyzed whatsmeow source code, issues, discussions, and API surface (March 2026).
+
+### Key Import Paths
+
+```go
+import (
+    "go.mau.fi/whatsmeow"                    // Client, SendMessage, Upload, Connect
+    "go.mau.fi/whatsmeow/store/sqlstore"      // Session persistence (SQLite/Postgres)
+    "go.mau.fi/whatsmeow/types"               // JID, MessageID, ChatPresence
+    "go.mau.fi/whatsmeow/types/events"        // All event types
+    "go.mau.fi/whatsmeow/proto/waE2E"         // Message protobuf (Conversation, ImageMessage, etc.)
+    "go.mau.fi/whatsmeow/proto/waHistorySync" // HistorySync protobuf
+    "google.golang.org/protobuf/proto"         // proto.String(), proto.Bool(), etc.
+    _ "modernc.org/sqlite"                     // Pure Go SQLite driver (register "sqlite")
+)
+```
+
+### Session Init with modernc.org/sqlite (confirmed working)
+
+```go
+container, err := sqlstore.New(ctx, "sqlite",
+    "file:session.db?_foreign_keys=on&_pragma=busy_timeout=10000", nil)
+device, err := container.GetFirstDevice(ctx)
+client := whatsmeow.NewClient(device, nil)
+```
+
+- `sqlstore.New()` with dialect `"sqlite"` works because `dbutil.ParseDialect` uses `strings.HasPrefix(engine, "sqlite")`
+- Community-confirmed in whatsmeow issue #70
+- `GetFirstDevice()` creates a new device in-memory if none exists (auto-generates NoiseKey, IdentityKey, SignedPreKey)
+- Schema auto-migrates via `container.Upgrade(ctx)` (called internally by `New()`)
+- 13 tables managed by sqlstore (session, identities, pre-keys, sender-keys, contacts, etc.)
+
+### Typing Indicator API
+
+```go
+// Start typing
+client.SendChatPresence(ctx, jid, types.ChatPresenceComposing, types.ChatPresenceMediaText)
+// Stop typing
+client.SendChatPresence(ctx, jid, types.ChatPresencePaused, types.ChatPresenceMediaText)
+// Recording audio
+client.SendChatPresence(ctx, jid, types.ChatPresenceComposing, types.ChatPresenceMediaAudio)
+```
+
+### whatsmeow Error → CLIError Mapping
+
+| whatsmeow Error | CLIError Type | Exit Code | Recovery |
+|---|---|---|---|
+| `ErrNotLoggedIn` | `auth_error` | 7 | "Run `gowa pair` to authenticate" |
+| `ErrNotConnected` | `connection_error` | 5 | "Check daemon status: `gowa daemon status`" |
+| `ErrMessageTimedOut` | `server_error` | 5 | "Message may or may not have been delivered. Retry." |
+| `ErrNoSession` | `auth_error` | 7 | "Signal session lost, run `gowa pair` again" |
+| `ErrQRStoreContainsID` | `usage_error` | 2 | "Already paired. Use `gowa pair --force` to re-pair" |
+| `ErrBroadcastListUnsupported` | `usage_error` | 2 | "Broadcast lists not supported" |
+
+### whatsmeow Features Available but NOT in PRD Scope
+
+| Feature | API | Phase |
+|---|---|---|
+| Message reactions | `BuildReaction()` + `SendMessage()` | Future |
+| Message editing | `BuildEdit()` + `SendMessage()` | Future |
+| Message revocation | `RevokeMessage()` | Future |
+| Phone number validation | `IsOnWhatsApp(ctx, []string)` | Consider for Phase 3 |
+| Group management | `CreateGroup()`, `UpdateGroupParticipants()` | Future |
+| Profile pictures | `GetProfilePictureInfo()` | Future |
+| Newsletter/Channels | `sendNewsletter()` | Future |
+| Media download | `DownloadAny()`, `DownloadMediaWithPath()` | Phase 3.1 |
+| Clean logout | `Logout(ctx)` | Phase 3 (`gowa unpair`) |
+
+### Documentation Created During Research
+
+| Document | Location | Content |
+|---|---|---|
+| Connection Flow Reference | `docs/whatsmeow-connection-flow.md` | QR/PairPhone flow, auto-reconnect, session lifecycle |
+| This PRD (Appendix H) | Inline | API mapping, error mapping, import paths |

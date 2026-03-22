@@ -5,55 +5,48 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/murilloimparavel/gowa-cli/internal/client"
-	"github.com/murilloimparavel/gowa-cli/internal/output"
-	"github.com/murilloimparavel/gowa-cli/internal/service"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
 var deviceCmd = &cobra.Command{
 	Use:   "device",
-	Short: "Manage WhatsApp devices",
-	Long:  "List, connect, and manage WhatsApp linked devices.",
-}
+	Short: "Manage WhatsApp device",
+	Long: `Check your WhatsApp device connection status and set the default device ID.
 
-var deviceListCmd = &cobra.Command{
-	Use:     "list",
-	Short:   "List all registered devices",
-	Example: "  gowa device list\n  gowa device list --json",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		svc := service.NewDeviceService(runCtx.Client)
-		devices, err := svc.List()
-		if err != nil {
-			return err
-		}
-
-		return runCtx.Formatter.Format(devices, []output.Column{
-			{Name: "ID", Field: "id"},
-			{Name: "STATUS", Field: "status"},
-			{Name: "PHONE", Field: "phone"},
-			{Name: "NAME", Field: "name"},
-		})
-	},
+Requires the daemon to be running (gowa daemon start). Use 'gowa pair' first
+to link your WhatsApp account if you haven't already.`,
 }
 
 var deviceStatusCmd = &cobra.Command{
-	Use:   "status [device-id]",
+	Use:   "status",
 	Short: "Check device connection status",
 	Example: `  gowa device status
-  gowa device status 628xxx@s.whatsapp.net`,
+  gowa device status --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		deviceID := runCtx.Config.DeviceID()
-		if len(args) > 0 {
-			deviceID = args[0]
+		resp, err := runCtx.DaemonClient.Call("device.status", nil)
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to get device status: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
 		}
-		if deviceID == "" {
-			return fmt.Errorf("no device specified. Use 'gowa device use <id>' to set a default or pass device ID as argument")
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  resp.Error.Message,
+				Recovery: "Check daemon logs with 'gowa daemon logs'",
+			}
 		}
 
-		svc := service.NewDeviceService(runCtx.Client)
-		status, err := svc.Status(deviceID)
-		if err != nil {
-			return err
+		// Parse and format the result
+		data, _ := json.Marshal(resp.Result)
+		var status map[string]interface{}
+		if err := json.Unmarshal(data, &status); err != nil {
+			return fmt.Errorf("parsing device status: %w", err)
 		}
 
 		return runCtx.Formatter.FormatSingle(status)
@@ -63,8 +56,7 @@ var deviceStatusCmd = &cobra.Command{
 var deviceUseCmd = &cobra.Command{
 	Use:   "use <device-id>",
 	Short: "Set default device for all commands",
-	Example: `  gowa device use 628xxx@s.whatsapp.net
-  gowa device list  # find your device ID first`,
+	Example: `  gowa device use 628xxx@s.whatsapp.net`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		deviceID := args[0]
@@ -81,37 +73,8 @@ var deviceUseCmd = &cobra.Command{
 	},
 }
 
-var deviceLoginCmd = &cobra.Command{
-	Use:   "login <device-id>",
-	Short: "Login device via QR code",
-	Example: `  gowa device login 628xxx
-  gowa device login 628xxx --json`,
-	Args: cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		svc := service.NewDeviceService(runCtx.Client)
-		result, err := svc.Login(args[0])
-		if err != nil {
-			return err
-		}
-
-		var data interface{}
-		if err := json.Unmarshal(result, &data); err != nil {
-			return &client.CLIError{
-				Type:     "parse_error",
-				Code:     1,
-				Message:  "Failed to parse API response",
-				Recovery: "This may indicate an API version mismatch",
-				Original: err,
-			}
-		}
-		return runCtx.Formatter.FormatSingle(data)
-	},
-}
-
 func init() {
-	deviceCmd.AddCommand(deviceListCmd)
 	deviceCmd.AddCommand(deviceStatusCmd)
 	deviceCmd.AddCommand(deviceUseCmd)
-	deviceCmd.AddCommand(deviceLoginCmd)
 	rootCmd.AddCommand(deviceCmd)
 }
