@@ -521,6 +521,7 @@ func batchColumns() []output.Column {
 func init() {
 	// Dry-run flag on send parent (available to all subcommands)
 	sendCmd.PersistentFlags().Bool("dry-run", false, "Validate inputs and preview the request without sending")
+	sendCmd.PersistentFlags().Bool("accept-risk", false, "Acknowledge WhatsApp ban risk")
 
 	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendTextCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")

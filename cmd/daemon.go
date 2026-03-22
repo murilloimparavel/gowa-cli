@@ -132,9 +132,11 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 			runCtx.Formatter.FormatSingle(map[string]interface{}{
 				"running": false,
 				"mode":    "stopped",
+				"hint":    "Start with 'gowa daemon start'",
 			})
 		} else {
 			fmt.Fprintln(os.Stderr, "Daemon is not running")
+			fmt.Fprintln(os.Stderr, "  Start with 'gowa daemon start'")
 		}
 		return nil
 	}
