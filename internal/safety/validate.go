@@ -12,30 +12,51 @@ import (
 // phoneRegex matches E.164 numbers (10-15 digits) with optional WhatsApp JID suffix.
 var phoneRegex = regexp.MustCompile(`^\d{10,15}(@s\.whatsapp\.net)?$`)
 
-// ValidatePhone checks that phone is a valid E.164 number or WhatsApp JID.
+// lidRegex matches WhatsApp LID JIDs (numeric@lid).
+var lidRegex = regexp.MustCompile(`^\d+@lid$`)
+
+// groupRegex matches WhatsApp group JIDs (numeric@g.us).
+var groupRegex = regexp.MustCompile(`^\d+@g\.us$`)
+
+// ValidatePhone checks that phone is a valid E.164 number, WhatsApp JID, LID JID, or group JID.
 // Accepts optional + prefix, spaces, and dashes which are stripped before validation.
-// JID suffix (@s.whatsapp.net) is preserved when present.
+// JID suffixes (@s.whatsapp.net, @lid, @g.us) are preserved when present.
 func ValidatePhone(phone string) error {
-	// If input contains JID suffix, extract and validate the number part separately
-	var suffix string
+	// If input contains @, validate as a full JID
 	if idx := strings.Index(phone, "@"); idx != -1 {
-		suffix = phone[idx:]
-		phone = phone[:idx]
+		// Accept @lid JIDs (WhatsApp LID migration)
+		if lidRegex.MatchString(phone) {
+			return nil
+		}
+		// Accept @g.us JIDs (group chats)
+		if groupRegex.MatchString(phone) {
+			return nil
+		}
+		// Accept @s.whatsapp.net JIDs (standard phone JIDs)
+		suffix := phone[idx:]
+		numberPart := phone[:idx]
+		cleaned := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, numberPart)
+		if phoneRegex.MatchString(cleaned + suffix) {
+			return nil
+		}
+		return fmt.Errorf("invalid JID %q: expected format like 5511999999999@s.whatsapp.net, 123456@lid, or group-id@g.us", phone)
 	}
 
-	// Strip +, spaces, and dashes — keep only digits
+	// No @ — treat as phone number. Strip +, spaces, dashes.
 	cleaned := strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return r
 		}
-		return -1 // strip
+		return -1
 	}, phone)
 
-	// Re-attach JID suffix if present
-	cleaned = cleaned + suffix
-
 	if !phoneRegex.MatchString(cleaned) {
-		return fmt.Errorf("invalid phone number %q: expected 10-15 digits (e.g. 5511999999999 or +55 11 99999-9999) or JID (e.g. 5511999999999@s.whatsapp.net)", phone)
+		return fmt.Errorf("invalid phone number %q: expected 10-15 digits (e.g. 5511999999999 or +55 11 99999-9999)", phone)
 	}
 	return nil
 }
