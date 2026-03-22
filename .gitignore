@@ -28,3 +28,4 @@ __debug_bin*
 # Runtime state (user-specific, not project files)
 # ~/.config/gowa/state.json
 # ~/.config/gowa/audit.log
+docs/session-handoffs/
