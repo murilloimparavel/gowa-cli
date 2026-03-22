@@ -48,7 +48,8 @@ type Server struct {
 	listener    net.Listener
 	handlers    map[string]Handler
 	mu          sync.RWMutex
-	lastActive  atomic.Value // time.Time
+	wg          sync.WaitGroup // tracks in-flight RPC handlers
+	lastActive  atomic.Value   // time.Time
 	idleTimeout time.Duration
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -126,7 +127,9 @@ func (s *Server) Serve() error {
 				continue
 			}
 		}
+		s.wg.Add(1)
 		go func(c net.Conn) {
+			defer s.wg.Done()
 			defer recoverPanic("handleConn")
 			s.handleConn(c)
 		}(conn)
@@ -134,9 +137,24 @@ func (s *Server) Serve() error {
 }
 
 // Shutdown gracefully stops the server.
+// Stops accepting new connections, waits up to 5 seconds for in-flight handlers to complete.
 func (s *Server) Shutdown() {
 	s.cancel()
 	s.listener.Close()
+
+	// Wait for in-flight handlers with timeout
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		slog.Info("all RPC handlers drained")
+	case <-time.After(5 * time.Second):
+		slog.Warn("timed out waiting for RPC handlers to drain")
+	}
+
 	os.Remove(s.sockPath)
 }
 
