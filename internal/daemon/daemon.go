@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,14 +23,25 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
 
+// Connection status constants.
+const (
+	ConnStatusConnected    = "connected"
+	ConnStatusReconnecting = "reconnecting"
+	ConnStatusBanned       = "banned"
+	ConnStatusLoggedOut    = "logged_out"
+	ConnStatusKAFailing    = "keepalive_failing"
+)
+
 // Daemon manages the WhatsApp connection daemon.
 type Daemon struct {
-	paths   *Paths
-	lock    *flock.Flock
-	server  *Server
-	wa      *whatsapp.WaClient
-	store   *msgstore.MsgStore
-	started time.Time
+	paths      *Paths
+	lock       *flock.Flock
+	server     *Server
+	wa         *whatsapp.WaClient
+	store      *msgstore.MsgStore
+	started    time.Time
+	connStatus atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
+	cancelFunc context.CancelFunc
 }
 
 // Start spawns the daemon as a background process.
@@ -167,14 +179,18 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		return fmt.Errorf("creating server: %w", err)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+
 	d := &Daemon{
-		paths:   paths,
-		lock:    lock,
-		server:  server,
-		wa:      wa,
-		store:   store,
-		started: time.Now(),
+		paths:      paths,
+		lock:       lock,
+		server:     server,
+		wa:         wa,
+		store:      store,
+		started:    time.Now(),
+		cancelFunc: cancel,
 	}
+	d.connStatus.Store(ConnStatusReconnecting)
 
 	// Register RPC handlers
 	d.registerHandlers()
@@ -183,7 +199,6 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	d.registerEventHandlers()
 
 	// Connect to WhatsApp
-	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	if err := wa.Connect(ctx); err != nil {
@@ -193,6 +208,7 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		return err
 	}
 
+	d.connStatus.Store(ConnStatusConnected)
 	slog.Info("daemon started, WhatsApp connected")
 
 	// Handle signals
@@ -205,7 +221,7 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		serverDone <- server.Serve()
 	}()
 
-	// Wait for signal or server shutdown
+	// Wait for signal, server shutdown, or permanent disconnect
 	select {
 	case sig := <-sigChan:
 		slog.Info("received signal, shutting down", "signal", sig)
@@ -215,6 +231,9 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		} else {
 			slog.Info("server stopped (idle timeout)")
 		}
+	case <-ctx.Done():
+		connStatus := d.connStatus.Load().(string)
+		slog.Info("permanent disconnect, shutting down", "status", connStatus)
 	}
 
 	// Graceful shutdown
@@ -399,9 +418,80 @@ func (d *Daemon) registerEventHandlers() {
 		slog.Info("history sync processed", "conversations", len(conversations))
 	})
 
-	// Handle disconnect
+	// Handle disconnect — transient, whatsmeow auto-reconnects
 	d.wa.OnDisconnect(func(evt *events.Disconnected) {
-		slog.Warn("WhatsApp disconnected")
+		slog.Warn("WhatsApp disconnected, will auto-reconnect")
+		d.connStatus.Store(ConnStatusReconnecting)
+	})
+
+	// Register handlers for additional event types via underlying client
+	waCli := d.wa.UnderlyingClient()
+
+	waCli.AddEventHandler(func(evt any) {
+		switch e := evt.(type) {
+		case *events.Connected:
+			slog.Info("WhatsApp connected")
+			d.connStatus.Store(ConnStatusConnected)
+
+		case *events.LoggedOut:
+			slog.Error("WhatsApp logged out — session expired, need re-pair",
+				"on_connect", e.OnConnect,
+				"reason", e.Reason,
+			)
+			d.connStatus.Store(ConnStatusLoggedOut)
+			// Trigger graceful shutdown
+			if d.cancelFunc != nil {
+				d.cancelFunc()
+			}
+
+		case *events.StreamReplaced:
+			slog.Error("WhatsApp stream replaced — another client connected with same session")
+			d.connStatus.Store(ConnStatusLoggedOut)
+			if d.cancelFunc != nil {
+				d.cancelFunc()
+			}
+
+		case *events.TemporaryBan:
+			slog.Error("WhatsApp temporary ban",
+				"code", e.Code,
+				"expire", e.Expire,
+			)
+			d.connStatus.Store(ConnStatusBanned)
+
+		case *events.ClientOutdated:
+			slog.Error("WhatsApp client outdated — update required")
+			d.connStatus.Store(ConnStatusLoggedOut)
+			if d.cancelFunc != nil {
+				d.cancelFunc()
+			}
+
+		case *events.ConnectFailure:
+			slog.Error("WhatsApp connect failure",
+				"reason", e.Reason,
+				"message", e.Message,
+			)
+			// Permanent failures (401 LoggedOut, 406 Unknown Logout)
+			switch e.Reason {
+			case events.ConnectFailureLoggedOut, events.ConnectFailureUnknownLogout:
+				d.connStatus.Store(ConnStatusLoggedOut)
+				if d.cancelFunc != nil {
+					d.cancelFunc()
+				}
+			default:
+				d.connStatus.Store(ConnStatusReconnecting)
+			}
+
+		case *events.KeepAliveTimeout:
+			slog.Warn("WhatsApp keepalive timeout",
+				"error_count", e.ErrorCount,
+				"last_success", e.LastSuccess,
+			)
+			d.connStatus.Store(ConnStatusKAFailing)
+
+		case *events.KeepAliveRestored:
+			slog.Info("WhatsApp keepalive restored")
+			d.connStatus.Store(ConnStatusConnected)
+		}
 	})
 }
 
@@ -494,13 +584,14 @@ func (d *Daemon) registerHandlers() {
 
 	d.server.Register("daemon.status", func(params json.RawMessage) (interface{}, error) {
 		return map[string]interface{}{
-			"running":              true,
-			"pid":                  os.Getpid(),
-			"uptime_seconds":       int(time.Since(d.started).Seconds()),
-			"whatsapp_connected":   d.wa.IsConnected(),
-			"last_activity":        d.server.LastActive().Format(time.RFC3339),
+			"running":                true,
+			"pid":                    os.Getpid(),
+			"uptime_seconds":         int(time.Since(d.started).Seconds()),
+			"whatsapp_connected":     d.wa.IsConnected(),
+			"connection_status":      d.connStatus.Load(),
+			"last_activity":          d.server.LastActive().Format(time.RFC3339),
 			"idle_timeout_remaining": d.server.idleTimeout - time.Since(d.server.LastActive()),
-			"mode":                 "daemon",
+			"mode":                   "daemon",
 		}, nil
 	})
 

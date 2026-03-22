@@ -184,7 +184,9 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 		// Pretty print status
 		if status, ok := resp.Result.(map[string]interface{}); ok {
 			fmt.Fprintf(os.Stderr, "Daemon running (PID: %d)\n", pid)
-			if connected, ok := status["whatsapp_connected"].(bool); ok {
+			if connStatus, ok := status["connection_status"].(string); ok {
+				fmt.Fprintf(os.Stderr, "  Connection: %s\n", connStatus)
+			} else if connected, ok := status["whatsapp_connected"].(bool); ok {
 				if connected {
 					fmt.Fprintln(os.Stderr, "  WhatsApp: connected")
 				} else {
