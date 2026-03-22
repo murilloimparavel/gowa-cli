@@ -188,6 +188,51 @@ func rateLimitError(r *rateLimitResult) *clierr.CLIError {
 	}
 }
 
+// RateStatus holds the remaining quota for each time window.
+type RateStatus struct {
+	MinuteRemaining int `json:"minute_remaining"`
+	HourRemaining   int `json:"hour_remaining"`
+	DayRemaining    int `json:"day_remaining"`
+	MinuteLimit     int `json:"minute_limit"`
+	HourLimit       int `json:"hour_limit"`
+	DayLimit        int `json:"day_limit"`
+}
+
+// GetRateStatus returns remaining quotas for each rate limit window.
+func GetRateStatus(statePath string) (*RateStatus, error) {
+	state, err := LoadState(statePath)
+	if err != nil {
+		return nil, fmt.Errorf("loading state: %w", err)
+	}
+	state.CleanExpiredEntries()
+
+	now := time.Now().UTC()
+
+	countInWindow := func(d time.Duration) int {
+		cutoff := now.Add(-d)
+		count := 0
+		for _, ts := range state.MessagesSent {
+			t, err := time.Parse(time.RFC3339, ts)
+			if err != nil {
+				continue
+			}
+			if !t.Before(cutoff) {
+				count++
+			}
+		}
+		return count
+	}
+
+	return &RateStatus{
+		MinuteRemaining: max(0, DefaultLimits.PerMinute-countInWindow(time.Minute)),
+		HourRemaining:   max(0, DefaultLimits.PerHour-countInWindow(time.Hour)),
+		DayRemaining:    max(0, DefaultLimits.PerDay-countInWindow(24*time.Hour)),
+		MinuteLimit:     DefaultLimits.PerMinute,
+		HourLimit:       DefaultLimits.PerHour,
+		DayLimit:        DefaultLimits.PerDay,
+	}, nil
+}
+
 // RecordSend appends the current UTC timestamp to the persistent state file.
 // It MUST be called BEFORE the actual HTTP request so that the message is
 // counted even if the request subsequently fails (fail-safe principle).

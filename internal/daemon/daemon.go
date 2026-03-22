@@ -747,7 +747,10 @@ func (d *Daemon) registerHandlers() {
 		return d.store.SearchContacts(p.Query, p.Limit)
 	})
 
-	// Send operations (via WhatsApp)
+	// Rate limiter state path (shared between CLI and daemon)
+	statePath := filepath.Join(d.paths.ConfigDir, "state.json")
+
+	// Send operations (via WhatsApp) — rate limited at daemon level
 	d.server.Register("send.text", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
 			To      string `json:"to"`
@@ -760,6 +763,12 @@ func (d *Daemon) registerHandlers() {
 		if p.To == "" || p.Message == "" {
 			return nil, fmt.Errorf("'to' and 'message' are required")
 		}
+
+		// Rate limit check (authoritative — daemon is the gate)
+		if err := safety.CheckAndRecordSend(statePath); err != nil {
+			return nil, err
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
@@ -784,6 +793,11 @@ func (d *Daemon) registerHandlers() {
 		if p.To == "" || p.File == "" {
 			return nil, fmt.Errorf("'to' and 'file' are required")
 		}
+
+		if err := safety.CheckAndRecordSend(statePath); err != nil {
+			return nil, err
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return d.wa.SendImage(ctx, p.To, p.File, p.Caption)
@@ -800,9 +814,19 @@ func (d *Daemon) registerHandlers() {
 		if p.To == "" || p.File == "" {
 			return nil, fmt.Errorf("'to' and 'file' are required")
 		}
+
+		if err := safety.CheckAndRecordSend(statePath); err != nil {
+			return nil, err
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return d.wa.SendFile(ctx, p.To, p.File)
+	})
+
+	// Safety: rate limit status query
+	d.server.Register("safety.rate-status", func(params json.RawMessage) (interface{}, error) {
+		return safety.GetRateStatus(statePath)
 	})
 
 	d.server.Register("device.status", func(params json.RawMessage) (interface{}, error) {
