@@ -247,13 +247,42 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		slog.Info("permanent disconnect, shutting down", "status", connStatus)
 	}
 
-	// Graceful shutdown
+	// Graceful shutdown with 10s hard deadline
+	shutdownDone := make(chan struct{})
+	time.AfterFunc(10*time.Second, func() {
+		select {
+		case <-shutdownDone:
+			return // already done
+		default:
+			slog.Error("graceful shutdown timeout exceeded, forcing exit")
+			os.Remove(paths.PID)
+			os.Remove(paths.Socket)
+			os.Remove(paths.Token)
+			os.Exit(1)
+		}
+	})
+
+	slog.Info("starting graceful shutdown")
+
+	// 1. Stop accepting new RPC requests
 	server.Shutdown()
-	wa.Disconnect()
-	store.Close()
+
+	// 2. Disconnect WhatsApp and flush session DB (container.Close flushes SQLite WAL)
+	if err := wa.Close(); err != nil {
+		slog.Error("error closing WhatsApp client", "error", err)
+	}
+
+	// 3. Close message store
+	if err := store.Close(); err != nil {
+		slog.Error("error closing message store", "error", err)
+	}
+
+	// 4. Clean up files
 	os.Remove(paths.Socket)
 	os.Remove(paths.Token)
-	slog.Info("daemon stopped")
+
+	close(shutdownDone)
+	slog.Info("daemon stopped cleanly")
 
 	return nil
 }
