@@ -12,7 +12,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
 )
@@ -48,7 +48,7 @@ func checkAcceptRisk(cmd *cobra.Command) error {
 	}
 
 	// Not accepted — return exit code 2
-	return &client.CLIError{
+	return &clierr.CLIError{
 		Type:     "usage_error",
 		Code:     2,
 		Message:  "Risk acknowledgment required for send operations",
@@ -103,7 +103,7 @@ func checkToFlags(cmd *cobra.Command) ([]string, error) {
 	toFile, _ := cmd.Flags().GetString("to-file")
 
 	if to != "" && toFile != "" {
-		return nil, &client.CLIError{
+		return nil, &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  "--to and --to-file are mutually exclusive",
@@ -246,7 +246,7 @@ var sendTextCmd = &cobra.Command{
 			result, err := runCtx.Messenger.SendText(cmd.Context(), phone, message, reply)
 			if err != nil {
 				// Check if rate limit error — stop batch
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,
@@ -365,7 +365,7 @@ var sendImageCmd = &cobra.Command{
 			}
 			result, err := runCtx.Messenger.SendImage(cmd.Context(), phone, file, caption)
 			if err != nil {
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,
@@ -476,7 +476,7 @@ var sendFileCmd = &cobra.Command{
 			}
 			result, err := runCtx.Messenger.SendFile(cmd.Context(), phone, file)
 			if err != nil {
-				var cliErr *client.CLIError
+				var cliErr *clierr.CLIError
 				if errors.As(err, &cliErr) && cliErr.Type == "rate_limit" {
 					results = append(results, BatchResult{
 						Recipient: phone,

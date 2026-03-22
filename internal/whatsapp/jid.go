@@ -7,7 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
 var phoneRegex = regexp.MustCompile(`^\d{7,15}$`)
@@ -17,7 +17,7 @@ var phoneRegex = regexp.MustCompile(`^\d{7,15}$`)
 func parseJID(input string) (types.JID, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return types.JID{}, &client.CLIError{
+		return types.JID{}, &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  "Recipient is required",
@@ -29,7 +29,7 @@ func parseJID(input string) (types.JID, error) {
 	if strings.Contains(input, "@") {
 		jid, err := types.ParseJID(input)
 		if err != nil {
-			return types.JID{}, &client.CLIError{
+			return types.JID{}, &clierr.CLIError{
 				Type:     "usage_error",
 				Code:     2,
 				Message:  fmt.Sprintf("Invalid JID: %s", input),
@@ -42,7 +42,7 @@ func parseJID(input string) (types.JID, error) {
 
 	// Numeric only — treat as phone number
 	if !phoneRegex.MatchString(input) {
-		return types.JID{}, &client.CLIError{
+		return types.JID{}, &clierr.CLIError{
 			Type:     "usage_error",
 			Code:     2,
 			Message:  fmt.Sprintf("Invalid phone number: %s", input),

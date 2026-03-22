@@ -5,7 +5,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types"
 
-	"github.com/murilloimparavel/gowa-cli/internal/client"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
 func TestParseJID_PhoneNumber(t *testing.T) {
@@ -85,7 +85,7 @@ func TestParseJID_Errors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
-			cliErr, ok := err.(*client.CLIError)
+			cliErr, ok := err.(*clierr.CLIError)
 			if !ok {
 				t.Fatalf("expected CLIError, got %T", err)
 			}

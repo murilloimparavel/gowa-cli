@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp, powered by the GOWA REST API (go-whatsapp-web-multidevice). It wraps the GOWA HTTP API into agent-friendly, scriptable CLI commands with structured output (table, JSON, quiet modes).
+GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp with an embedded WhatsApp connection (whatsmeow). It provides agent-friendly, scriptable CLI commands with structured output (table, JSON, quiet modes). The CLI uses a background daemon to maintain the WhatsApp WebSocket connection.
 
 - **Language:** Go 1.24+
 - **CLI framework:** cobra + viper
@@ -10,29 +10,42 @@ GOWA CLI (`gowa`) is a Go command-line interface for WhatsApp, powered by the GO
 - **Config:** `~/.config/gowa/config.yaml` (YAML, viper-managed)
 - **State:** `~/.config/gowa/state.json` (rate limit tracking)
 - **Audit:** `~/.config/gowa/audit.log` (JSONL, send operation log)
+- **Session:** `~/.config/gowa/session.db` (SQLite, whatsmeow session)
+- **Messages:** `~/.config/gowa/messages.db` (SQLite, message store)
 
 ## Architecture
 
 ```
 cmd/                    # Cobra command definitions (one file per command group)
-  root.go               # Root command, RunContext, global flags (--json, --quiet, --device, --api-url, --timeout)
-  auth.go               # auth login | status | logout
+  root.go               # Root command, RunContext, global flags (--json, --quiet, --device, --timeout)
+  pair.go               # pair (QR code or phone number pairing)
+  daemon.go             # daemon start | stop | status | logs
   send.go               # send text | image | file (requires --accept-risk; supports --dry-run, --to-file)
-  device.go             # device list | status | use | login
-  chat.go               # chat list | messages
-  api.go                # api <METHOD> <PATH> (escape hatch for raw API calls)
+  device.go             # device status | use
+  chat.go               # chat list | messages (via daemon RPC)
+  logout.go             # logout [--purge] (unlink WhatsApp + cleanup)
   version.go            # version
   completion.go         # completion bash|zsh|fish|powershell
 
 internal/
-  client/               # HTTP client for GOWA REST API
-    client.go           # Client struct (Get, Post, PostMultipart, Do)
-    errors.go           # CLIError type, FromHTTPStatus(), ConnectionError()
+  clierr/               # Shared error types
+    errors.go           # CLIError type (Type, Code, Message, Recovery)
   config/
-    config.go           # Viper-based config (api_url, username, password, device_id, output)
+    config.go           # Viper-based config (device_id, output, risk_accepted, timeout)
+  daemon/               # Background daemon (keeps WhatsApp connected)
+    daemon.go           # Daemon lifecycle (Start, Stop, RunForeground)
+    server.go           # JSON-RPC server over Unix socket
+    client.go           # RPC client for commands to talk to daemon
+    lock.go             # Paths, PID file, file locking, IsRunning, CleanStale
+  whatsapp/             # whatsmeow wrapper (clean Go interface)
+    client.go           # WaClient (Connect, SendText, SendImage, SendFile, Logout, etc.)
+    errors.go           # wrapError maps whatsmeow errors to CLIError
+    jid.go              # parseJID (phone number or JID string to types.JID)
+    safe.go             # safeGo goroutine helper
+  msgstore/             # SQLite message store for history
   safety/               # Safety layer (CRITICAL — protects WhatsApp accounts)
     validate.go         # ValidatePhone, ValidateFilePath, ValidateFileExtension, ValidateRFC3339
-    ratelimit.go        # CheckRateLimit, CheckAndRecordSend, RecordSend (deprecated)
+    ratelimit.go        # CheckRateLimit, CheckAndRecordSend
     audit.go            # AuditEntry, LogSendOperation, LogSendOperationTo
     state.go            # State persistence (JSON file with file locking via gofrs/flock)
   output/               # Output formatting (table, JSON, quiet)
@@ -40,11 +53,8 @@ internal/
     quiet.go            # QuietFormatter — bare values for scripting
     formatter.go        # Formatter interface, JSONFormatter, New() factory, AutoDetect()
     json.go             # FilterFields() for output field filtering
-  service/              # Business logic layer between commands and client
-    send.go             # SendService (Text, Image, File) — audit-integrated
-    device.go           # DeviceService (List, Status, Login)
-    chat.go             # ChatService (List, Messages)
-  auth/                 # Auth module (basic auth from config)
+  service/              # Business logic layer
+    messenger.go        # Messenger interface, DaemonMessenger, SendResult
 ```
 
 ## Development Commands
@@ -73,8 +83,8 @@ go build -ldflags "-X cmd.cliVersion=1.0.0 -X cmd.cliCommit=$(git rev-parse --sh
 ## Code Conventions
 
 ### Error Handling — CLIError is mandatory
-All user-facing errors MUST use `client.CLIError` with:
-- `Type`: error category (usage_error, auth_error, server_error, rate_limit, etc.)
+All user-facing errors MUST use `clierr.CLIError` with:
+- `Type`: error category (usage_error, auth_error, daemon_error, whatsapp_error, etc.)
 - `Code`: exit code (see Exit Codes below)
 - `Message`: human-readable message
 - `Recovery`: actionable hint for the user
@@ -82,7 +92,7 @@ All user-facing errors MUST use `client.CLIError` with:
 When `--json` is active, CLIError is serialized as structured JSON to stderr (not stdout), so agents can parse errors programmatically.
 
 ```go
-return &client.CLIError{
+return &clierr.CLIError{
     Type:     "usage_error",
     Code:     2,
     Message:  "Bad request: invalid phone number",
@@ -103,11 +113,12 @@ All user input MUST be validated before use:
 - File extensions: `safety.ValidateFileExtension(path, allowed)`
 - Date strings: `safety.ValidateRFC3339(value, flagName)`
 
-### Service Layer Pattern
-Commands delegate to service layer (`internal/service/`), never call client directly:
+### Daemon RPC Pattern
+Commands that need WhatsApp data use the daemon RPC client:
 ```go
-svc := service.NewSendService(runCtx.Client)
-result, err := svc.Text(to, message, reply)
+resp, err := runCtx.DaemonClient.Call("chat.list", map[string]interface{}{
+    "limit": 25,
+})
 ```
 
 ### Cobra Command Structure
@@ -115,6 +126,7 @@ result, err := svc.Text(to, message, reply)
 - Parent `PersistentPreRunE` must be called explicitly (Cobra does not chain them)
 - Global flags defined in `root.go init()`
 - Subcommand flags defined in their own `init()`
+- Commands that bypass daemon: pair, daemon (start/stop/status/logs), version, logout
 
 ## Safety Rules — NON-NEGOTIABLE
 
@@ -124,25 +136,23 @@ These rules protect users from WhatsApp account bans. Never bypass them.
 2. **Input Validation:** Always validate phone numbers, file paths, and dates before processing.
 3. **Audit Log:** All send operations MUST be logged via `safety.LogSendOperation()`. The service layer handles this.
 4. **Risk Acknowledgment:** Send operations require `--accept-risk` flag or `risk_accepted: true` in config. In CI/CD, set `GOWA_RISK_ACCEPTED=true`.
-5. **Fail-Safe Recording:** Rate limit state is recorded BEFORE the HTTP request (fail-safe principle).
+5. **Fail-Safe Recording:** Rate limit state is recorded BEFORE the send (fail-safe principle).
 6. **File Locking:** State and audit files use `gofrs/flock` for concurrent access safety.
-7. **Dry Run:** The `--dry-run` flag skips the actual HTTP send but still validates all inputs. It does NOT record to rate limiter or audit log.
+7. **Dry Run:** The `--dry-run` flag skips the actual send but still validates all inputs. It does NOT record to rate limiter or audit log.
 
 ## Exit Codes
 
 | Code | Meaning | CLIError Type |
 |------|---------|---------------|
 | 0 | Success | — |
-| 1 | General error / parse error | general, parse_error |
+| 1 | General error / parse error / daemon not running | general, parse_error, daemon_error |
 | 2 | Usage error / bad input | usage_error, conflict |
-| 3 | Authentication error | auth_error |
-| 4 | Resource not found | not_found |
-| 5 | Server error / connection error | server_error |
-| 6 | Rate limited (server-side 429) | rate_limit |
+| 5 | Server error / connection error / WhatsApp error | server_error, whatsapp_error |
+| 6 | Rate limited | rate_limit |
+| 7 | Session expired (need re-pair) | auth_error |
 
 ## Testing Patterns
 
-- Use `httptest.NewServer` to mock GOWA API responses
 - Use `t.TempDir()` for temporary state/config files
 - Use `bytes.Buffer` as writer for formatter tests
 - Set `NO_COLOR=1` in table formatter tests for deterministic output
@@ -154,13 +164,10 @@ Config file: `~/.config/gowa/config.yaml`
 
 | Key | Env Var | Default | Description |
 |-----|---------|---------|-------------|
-| api_url | GOWA_API_URL | http://localhost:3000 | GOWA server URL |
-| username | GOWA_USERNAME | — | Basic auth username |
-| password | GOWA_PASSWORD | — | Basic auth password |
 | device_id | GOWA_DEVICE_ID | — | Default device JID |
 | output | GOWA_OUTPUT | table | Default output format |
 | risk_accepted | GOWA_RISK_ACCEPTED | false | Skip risk warning for send |
-| timeout | GOWA_TIMEOUT | 30s | HTTP request timeout |
+| timeout | GOWA_TIMEOUT | 30s | Request timeout |
 
 ## Common Tasks
 
@@ -168,17 +175,11 @@ Config file: `~/.config/gowa/config.yaml`
 1. Create `cmd/<group>.go` with cobra command definition
 2. Add flags in `init()`
 3. Call parent `PersistentPreRunE` if the parent has one
-4. Create service in `internal/service/` for business logic
+4. Use `runCtx.DaemonClient.Call()` for daemon RPC operations
 5. Use `safety.Validate*` for all user input
 6. Use `runCtx.Formatter` for all output
-7. Return `*client.CLIError` for all error cases
+7. Return `*clierr.CLIError` for all error cases
 8. Add tests
-
-### Adding a new API endpoint wrapper
-1. Add method to appropriate service in `internal/service/`
-2. Use `client.Get/Post/PostMultipart/Do` for HTTP calls
-3. Add audit logging for any send/write operations
-4. Parse response into typed struct
 
 ### Adding input validation
 1. Add validator function to `internal/safety/validate.go`
