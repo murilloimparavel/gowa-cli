@@ -15,6 +15,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
+	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
 
@@ -57,6 +58,13 @@ func runPair(cmd *cobra.Command, args []string) error {
 	qrFile, _ := cmd.Flags().GetString("qr-file")
 	force, _ := cmd.Flags().GetBool("force")
 	jsonMode, _ := cmd.Flags().GetBool("json")
+
+	// Warn if daemon is running with old session
+	if daemonPaths, pathErr := daemon.NewPaths(); pathErr == nil {
+		if running, _ := daemon.IsRunning(daemonPaths.PID); running {
+			fmt.Fprintln(os.Stderr, "Warning: daemon is running with old session. Restart it after pairing: gowa daemon stop && gowa daemon start")
+		}
+	}
 
 	// Determine session DB path
 	homeDir, err := os.UserHomeDir()

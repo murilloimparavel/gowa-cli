@@ -2,11 +2,14 @@ package safety
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
 func TestCheckRateLimit_AllowsWithinLimit(t *testing.T) {
@@ -38,6 +41,7 @@ func TestCheckRateLimit_BlocksPerMinute(t *testing.T) {
 	if !strings.Contains(err.Error(), "minute") {
 		t.Errorf("error should mention 'minute', got: %v", err)
 	}
+	assertCLIErrorCode(t, err, 6)
 }
 
 func TestCheckRateLimit_BlocksPerHour(t *testing.T) {
@@ -63,6 +67,7 @@ func TestCheckRateLimit_BlocksPerHour(t *testing.T) {
 	if !strings.Contains(err.Error(), "Rate limit exceeded") {
 		t.Errorf("error should contain 'Rate limit exceeded', got: %v", err)
 	}
+	assertCLIErrorCode(t, err, 6)
 }
 
 func TestCheckRateLimit_BlocksPerDay(t *testing.T) {
@@ -86,6 +91,7 @@ func TestCheckRateLimit_BlocksPerDay(t *testing.T) {
 	if !strings.Contains(err.Error(), "Rate limit exceeded") {
 		t.Errorf("error should contain 'Rate limit exceeded', got: %v", err)
 	}
+	assertCLIErrorCode(t, err, 6)
 }
 
 func TestCheckRateLimit_ErrorMessage(t *testing.T) {
@@ -113,6 +119,20 @@ func TestCheckRateLimit_ErrorMessage(t *testing.T) {
 	}
 	if !strings.Contains(msg, "Wait") {
 		t.Errorf("error should contain 'Wait', got: %s", msg)
+	}
+
+	var cliErr *clierr.CLIError
+	if !errors.As(err, &cliErr) {
+		t.Fatalf("expected *clierr.CLIError, got %T", err)
+	}
+	if cliErr.Code != 6 {
+		t.Errorf("expected Code 6, got %d", cliErr.Code)
+	}
+	if cliErr.Type != "rate_limit" {
+		t.Errorf("expected Type 'rate_limit', got %q", cliErr.Type)
+	}
+	if cliErr.Recovery == "" {
+		t.Error("expected non-empty Recovery hint")
 	}
 }
 
@@ -161,6 +181,7 @@ func TestCheckAndRecordSend_BlocksWhenFull(t *testing.T) {
 	if !strings.Contains(err.Error(), "Rate limit exceeded") {
 		t.Errorf("error should mention rate limit, got: %v", err)
 	}
+	assertCLIErrorCode(t, err, 6)
 
 	// Verify no new entry was added.
 	state, err := LoadState(statePath)
@@ -193,6 +214,22 @@ func TestRecordSend_AppendsTimestamp(t *testing.T) {
 	}
 	if state.MessagesSent[0] != existing {
 		t.Errorf("first entry should be preserved, got %q", state.MessagesSent[0])
+	}
+}
+
+// assertCLIErrorCode is a test helper that verifies the error is a *clierr.CLIError
+// with the expected exit code.
+func assertCLIErrorCode(t *testing.T, err error, expectedCode int) {
+	t.Helper()
+	var cliErr *clierr.CLIError
+	if !errors.As(err, &cliErr) {
+		t.Fatalf("expected *clierr.CLIError, got %T: %v", err, err)
+	}
+	if cliErr.Code != expectedCode {
+		t.Errorf("expected exit code %d, got %d", expectedCode, cliErr.Code)
+	}
+	if cliErr.Type != "rate_limit" {
+		t.Errorf("expected Type 'rate_limit', got %q", cliErr.Type)
 	}
 }
 

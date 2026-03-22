@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
@@ -48,9 +49,14 @@ Get started:
 			return nil
 		}
 
-		// Commands that bypass daemon setup
-		switch cmd.Name() {
-		case "pair", "start", "stop", "status", "logs", "version", "logout":
+		// Bypass daemon for commands that don't need it
+		path := cmd.CommandPath()
+		switch {
+		case path == "gowa pair",
+			path == "gowa logout",
+			path == "gowa version",
+			strings.HasPrefix(path, "gowa daemon"),
+			strings.HasPrefix(path, "gowa completion"):
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
@@ -163,6 +169,5 @@ func init() {
 	rootCmd.PersistentFlags().Bool("quiet", false, "Minimal output (bare values)")
 	rootCmd.PersistentFlags().String("device", "", "Device JID override")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
-	rootCmd.PersistentFlags().Bool("accept-risk", false, "Accept risks of using unofficial WhatsApp API")
 	rootCmd.PersistentFlags().String("timeout", "30s", "Request timeout (e.g., 10s, 1m)")
 }

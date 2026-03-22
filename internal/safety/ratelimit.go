@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
 
 // RateLimits defines the conservative message sending thresholds.
@@ -51,10 +52,7 @@ func CheckRateLimit(statePath string) error {
 
 	result := checkLimits(state, now, DefaultLimits)
 	if result != nil {
-		return fmt.Errorf(
-			"Rate limit exceeded: %d messages sent in last %s. Wait %d seconds before sending again.",
-			result.count, result.period, result.waitSeconds,
-		)
+		return rateLimitError(result)
 	}
 
 	return nil
@@ -146,10 +144,7 @@ func CheckAndRecordSend(statePath string) error {
 	now := time.Now().UTC()
 	result := checkLimits(&state, now, DefaultLimits)
 	if result != nil {
-		return fmt.Errorf(
-			"Rate limit exceeded: %d messages sent in last %s. Wait %d seconds before sending again.",
-			result.count, result.period, result.waitSeconds,
-		)
+		return rateLimitError(result)
 	}
 
 	// 5. Record: append current timestamp.
@@ -177,6 +172,20 @@ func CheckAndRecordSend(statePath string) error {
 	}
 
 	return nil
+}
+
+// rateLimitError constructs a *clierr.CLIError with exit code 6 from a
+// rateLimitResult so that agents can programmatically detect rate limiting.
+func rateLimitError(r *rateLimitResult) *clierr.CLIError {
+	return &clierr.CLIError{
+		Type: "rate_limit",
+		Code: 6,
+		Message: fmt.Sprintf(
+			"Rate limit exceeded: %d messages sent in last %s. Wait %d seconds before sending again.",
+			r.count, r.period, r.waitSeconds,
+		),
+		Recovery: "Wait before sending again, or check limits with: gowa send text --dry-run",
+	}
 }
 
 // RecordSend appends the current UTC timestamp to the persistent state file.

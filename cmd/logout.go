@@ -48,10 +48,22 @@ func runLogout(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Short-circuit: if no session and daemon not running, nothing to do
+	running, _ := daemon.IsRunning(paths.PID)
+	_, sessionErr := os.Stat(paths.SessionDB)
+	if os.IsNotExist(sessionErr) && !running {
+		if jsonMode {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"status": "not_paired",
+			})
+		}
+		fmt.Fprintln(os.Stderr, "Not paired — nothing to clean up")
+		return nil
+	}
+
 	steps := make([]map[string]interface{}, 0, 6)
 
 	// Step 1: Stop daemon if running
-	running, _ := daemon.IsRunning(paths.PID)
 	if running {
 		if stopErr := daemon.Stop(paths); stopErr != nil {
 			steps = append(steps, map[string]interface{}{
