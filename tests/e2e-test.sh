@@ -283,7 +283,7 @@ else
 
   # Validation tests (should fail with exit 2)
   run_test "send rejects short phone" "$GOWA send text --to 123 --accept-risk --dry-run 'test'" 2
-  run_test "send rejects no --accept-risk" "$GOWA send text --to $DEST 'test'" 2
+  run_test "send rejects no --accept-risk" "$GOWA send text --to $DEST --dry-run 'test'" 2
 
   echo ""
   echo -e "  ${YELLOW}⏳ Waiting 60s for rate limiter cooldown...${NC}"
@@ -304,7 +304,7 @@ if $DAEMON_RUNNING; then
 
   # Validate phone format
   run_test "rejects invalid phone (too short)" "$GOWA send text --to 123 --accept-risk --dry-run 'x'" 2
-  run_test "rejects empty message" "$GOWA send text --to $DEST --dry-run --accept-risk ''" 0  # empty string might be valid
+  run_test "rejects empty message" "$GOWA send text --to $DEST --dry-run --accept-risk ''" 2  # empty string is invalid
 
   # Check state file exists after sends
   if [[ -f "$HOME/.config/gowa/state.json" ]]; then

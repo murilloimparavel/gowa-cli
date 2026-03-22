@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/mattn/go-isatty"
-	"github.com/spf13/cobra"
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/config"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
+	"github.com/spf13/cobra"
 )
 
 const riskWarning = `
@@ -218,11 +218,11 @@ var sendTextCmd = &cobra.Command{
 		if message == "" {
 			if isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd()) {
 				return &clierr.CLIError{
-				Type:     "usage_error",
-				Code:     2,
-				Message:  "Provide message as argument or pipe via stdin",
-				Recovery: "Usage: gowa send text --to PHONE 'message' or echo 'message' | gowa send text --to PHONE",
-			}
+					Type:     "usage_error",
+					Code:     2,
+					Message:  "Provide message as argument or pipe via stdin",
+					Recovery: "Usage: gowa send text --to PHONE 'message' or echo 'message' | gowa send text --to PHONE",
+				}
 			}
 			data, err := io.ReadAll(io.LimitReader(os.Stdin, 64*1024))
 			if err != nil {
