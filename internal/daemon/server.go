@@ -107,9 +107,12 @@ func (s *Server) Register(method string, handler Handler) {
 
 // Serve starts accepting connections. Blocks until context is cancelled.
 func (s *Server) Serve() error {
-	// Start idle timeout checker
+	// Start idle timeout checker (with panic recovery)
 	if s.idleTimeout > 0 {
-		go s.idleChecker()
+		go func() {
+			defer recoverPanic("idleChecker")
+			s.idleChecker()
+		}()
 	}
 
 	for {
@@ -123,7 +126,10 @@ func (s *Server) Serve() error {
 				continue
 			}
 		}
-		go s.handleConn(conn)
+		go func(c net.Conn) {
+			defer recoverPanic("handleConn")
+			s.handleConn(c)
+		}(conn)
 	}
 }
 
@@ -222,6 +228,16 @@ func (s *Server) idleChecker() {
 		case <-s.ctx.Done():
 			return
 		}
+	}
+}
+
+// recoverPanic logs panics with stack trace and allows the daemon to continue.
+func recoverPanic(label string) {
+	if r := recover(); r != nil {
+		slog.Error("panic recovered in goroutine",
+			"label", label,
+			"panic", r,
+		)
 	}
 }
 

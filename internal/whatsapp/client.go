@@ -325,7 +325,9 @@ func (w *WaClient) OnHistorySync(handler func(evt *events.HistorySync)) {
 func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 	w.client.AddEventHandler(func(evt any) {
 		if dc, ok := evt.(*events.Disconnected); ok {
-			handler(dc)
+			safeGo(func() {
+				handler(dc)
+			})
 		}
 	})
 }

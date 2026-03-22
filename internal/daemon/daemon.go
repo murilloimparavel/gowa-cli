@@ -239,11 +239,11 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGTERM, syscall.SIGINT)
 
-	// Run server in goroutine
+	// Run server in goroutine (safeGo for panic protection)
 	serverDone := make(chan error, 1)
-	go func() {
+	whatsapp.SafeGo(func() {
 		serverDone <- server.Serve()
-	}()
+	})
 
 	// Wait for signal, server shutdown, or permanent disconnect
 	select {
@@ -658,10 +658,10 @@ func (d *Daemon) registerHandlers() {
 	})
 
 	d.server.Register("daemon.shutdown", func(params json.RawMessage) (interface{}, error) {
-		go func() {
+		whatsapp.SafeGo(func() {
 			time.Sleep(100 * time.Millisecond)
 			d.server.Shutdown()
-		}()
+		})
 		return map[string]string{"status": "shutting_down"}, nil
 	})
 
