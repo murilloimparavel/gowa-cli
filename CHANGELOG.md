@@ -7,6 +7,54 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-03-23
+
+### Added
+- Incoming message persistence — daemon saves all received messages to SQLite msgstore
+- Robust reconnect with handlers for all whatsmeow events (LoggedOut, TemporaryBan, StreamReplaced, etc.)
+- Circuit breaker integration in daemon (5 failures/30min → 30min cooldown via AutoReconnectHook)
+- Graceful shutdown with session persistence (container.Close flushes WAL, 5s handler drain, 10s hard deadline)
+- `chat messages --since/--until/--search` filters now work at daemon level (were silently ignored)
+- Rate limiter enforced at daemon RPC level (prevents bypass via direct socket access)
+- `safety.rate-status` RPC method — query remaining rate limit quotas
+- Log rotation via lumberjack (5MB max, 3 backups)
+- SafeGo panic recovery on all daemon goroutines (with stack traces)
+- State corruption auto-recovery (renames to .corrupted, resets to empty, logs to audit)
+- Phone validation accepts `+` prefix, `@lid` JIDs (WhatsApp LID migration), and `@g.us` group JIDs
+- `chat unread` command — list chats with unread messages
+- `chat read` command — mark a chat as read
+- `chat search` command — full-text search across all messages (FTS5)
+- `contact list` command — list WhatsApp contacts
+- `contact search` command — search contacts by name or phone
+- E2E test battery (`tests/e2e-test.sh`) — 46 automated tests
+- Architecture map documentation (`docs/architecture-map.md`)
+- `gowa.tools.json` v0.5.0 — complete agent discovery manifest with all commands
+- LID error detection with actionable recovery hint
+- `SaveState()` now calls fsync before rename (crash safety)
+- Connection status tracking (atomic): connected, reconnecting, banned, logged_out, keepalive_failing
+- `daemon status` shows circuit breaker state and connection status
+
+### Changed
+- whatsmeow updated to v0.0.0-20260322 (latest)
+- Validation errors now return exit code 2 (was 1)
+- `--dry-run` initializes config so `risk_accepted` is respected
+- `recoverPanic` in server now captures `debug.Stack()` stack traces
+- README rewritten with complete command reference and safety documentation
+
+### Removed
+- `CheckRateLimit()` — superseded by atomic `CheckAndRecordSend()`
+- `RecordSend()` — deprecated, replaced by `CheckAndRecordSend()`
+- `UpdateLastMessage()` — covered by `UpsertChat()`
+- `BindFlag()` — unused config method
+- `message.search` RPC — duplicate of `chat.search`
+- `prd.json`, `prompt.md`, `.antigravity/` — internal dev artifacts
+
+### Fixed
+- `ValidatePhone` was stripping JID suffix letters (`@s.whatsapp.net` → `@..`)
+- `Server.Shutdown()` now drains in-flight RPC handlers (WaitGroup + 5s timeout)
+- `ConnectFailure` events now record to circuit breaker
+- Git history rewritten to use GitHub noreply email (privacy)
+
 ## [0.4.0] - 2026-03-21
 
 ### Added
@@ -90,7 +138,8 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Output formatters: JSON, table, quiet
 - Colored terminal output with `--no-color` option
 
-[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.1.0...v0.2.0
