@@ -1,9 +1,10 @@
 # GOWA CLI
 
-[![Go Version](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/murilloimparavel/gowa-cli?style=flat)](https://github.com/murilloimparavel/gowa-cli/releases)
 
-**WhatsApp CLI for AI agents and developers.**
+**WhatsApp CLI for AI agents and developers.** Send messages, query chats, search contacts — all from your terminal.
 
 ---
 
@@ -14,8 +15,8 @@ GOWA CLI (`gowa`) is a Go command-line tool for WhatsApp built on [whatsmeow](ht
 - **Embedded WhatsApp connection** via whatsmeow (multi-device API)
 - **Daemon mode** keeps WhatsApp connected in the background
 - **Agent-friendly** — JSON output, semantic exit codes, structured errors on stderr
-- **Safety-first** — rate limiter, audit log, risk acknowledgment gate, dry-run mode
-- **Scriptable** — pipe messages via stdin, chain commands in shell scripts, use `--quiet` for subshells
+- **Safety-first** — rate limiter, circuit breaker, audit log, risk acknowledgment gate
+- **Scriptable** — pipe messages via stdin, batch send via `--to-file`, use `--quiet` for subshells
 
 ## Quick Start
 
@@ -23,7 +24,7 @@ GOWA CLI (`gowa`) is a Go command-line tool for WhatsApp built on [whatsmeow](ht
 # Install
 go install github.com/murilloimparavel/gowa-cli@latest
 
-# Pair your WhatsApp account (interactive terminal required)
+# Pair your WhatsApp account (one-time, interactive)
 gowa pair
 
 # Start the background daemon
@@ -32,137 +33,186 @@ gowa daemon start
 # Send a message
 gowa send text --to 5511999999999 "Hello from GOWA!" --accept-risk
 
-# Check daemon status
-gowa daemon status
+# List your chats
+gowa chat list --json
 
-# Disconnect and clean up
-gowa logout
+# Search contacts
+gowa contact search "João" --json
 ```
 
-## Commands Reference
+## Commands
+
+### Pairing & Session
 
 | Command | Description |
 |---------|-------------|
-| `gowa pair [--phone NUMBER] [--qr-file PATH] [--force]` | Link WhatsApp account via QR code or phone number |
-| `gowa daemon start` | Start background daemon (keeps WhatsApp connected) |
-| `gowa daemon stop` | Stop the background daemon |
-| `gowa daemon status` | Show daemon running state and connection info |
-| `gowa daemon logs` | Tail daemon log output |
-| `gowa send text --to PHONE "message" --accept-risk` | Send a text message |
-| `gowa send image --to PHONE --file photo.jpg --accept-risk` | Send an image |
-| `gowa send file --to PHONE --file doc.pdf --accept-risk` | Send a file |
-| `gowa chat list` | List recent conversations |
-| `gowa chat messages --jid JID` | Retrieve message history |
-| `gowa device status` | Show current device info |
-| `gowa device use --jid JID` | Switch active device |
-| `gowa logout [--purge]` | Unlink WhatsApp, stop daemon, clean up session |
-| `gowa version` | Print version, commit, and build date |
-| `gowa completion bash\|zsh\|fish\|powershell` | Generate shell completion scripts |
+| `gowa pair [--phone NUMBER]` | Link WhatsApp via QR code or phone number |
+| `gowa pair --qr-file qr.png` | Save QR code as PNG for remote pairing |
+| `gowa pair --force` | Re-pair even if already linked |
+| `gowa logout [--purge]` | Unlink WhatsApp and clean up session |
+
+### Daemon
+
+| Command | Description |
+|---------|-------------|
+| `gowa daemon start [--foreground]` | Start background daemon |
+| `gowa daemon stop` | Gracefully stop daemon |
+| `gowa daemon status` | Show connection state, uptime, circuit breaker |
+| `gowa daemon logs` | Show daemon log output |
+
+### Messaging
+
+| Command | Description |
+|---------|-------------|
+| `gowa send text --to JID "message"` | Send text message |
+| `gowa send image --to JID --file photo.jpg` | Send image with optional `--caption` |
+| `gowa send file --to JID --file doc.pdf` | Send document |
+| `gowa send text --to-file contacts.txt "msg"` | Batch send (one JID per line) |
+| `gowa send text --dry-run --to JID "msg"` | Validate without sending |
+
+### Chats & Contacts
+
+| Command | Description |
+|---------|-------------|
+| `gowa chat list [--limit N]` | List recent conversations |
+| `gowa chat messages JID [--limit N]` | Message history with `--since`/`--until`/`--search` |
+| `gowa chat unread` | List chats with unread messages |
+| `gowa chat read JID` | Mark chat as read |
+| `gowa chat search "query"` | Full-text search across all messages |
+| `gowa contact list [--limit N]` | List WhatsApp contacts |
+| `gowa contact search "name"` | Search contacts by name or phone |
+
+### Other
+
+| Command | Description |
+|---------|-------------|
+| `gowa device status` | Show device connection info |
+| `gowa version` | Print version info |
+| `gowa completion bash\|zsh\|fish\|powershell` | Generate shell completions |
 
 ### Global Flags
 
 | Flag | Description |
 |------|-------------|
-| `--json` | Output in JSON format |
+| `--json` | Output in JSON format (machine-readable) |
 | `--quiet` | Minimal output (bare values for scripting) |
-| `--device JID` | Override default device JID |
 | `--no-color` | Disable colored output |
-| `--accept-risk` | Acknowledge use of unofficial WhatsApp API |
 | `--timeout DURATION` | Request timeout (default: `30s`) |
 
-### Send-Specific Flags
+### Send Flags
 
 | Flag | Description |
 |------|-------------|
-| `--to PHONE` | Recipient phone number (E.164 format, no `+`) |
-| `--to-file PATH` | File with one phone number per line |
-| `--dry-run` | Validate inputs without actually sending |
+| `--to JID` | Recipient (phone number, `@s.whatsapp.net`, `@lid`, or `@g.us` JID) |
+| `--to-file PATH` | Batch: one recipient per line, randomized delays |
+| `--accept-risk` | Acknowledge unofficial API risk (required for send) |
+| `--dry-run` | Validate inputs without sending |
 
 ## Architecture
 
 ```
-gowa pair         --> links WhatsApp account (one-time, interactive)
-gowa daemon start --> background process keeps WhatsApp connected
-gowa send/chat/*  --> commands talk to daemon via Unix socket (JSON-RPC)
-gowa logout       --> unlinks WhatsApp, stops daemon, removes session
+┌──────────────────────────────────────────────────┐
+│                  CLI Process                      │
+│  gowa send/chat/contact/* → DaemonClient          │
+│      ↓ Unix Socket (JSON-RPC 2.0, token auth)    │
+├──────────────────────────────────────────────────┤
+│                 Daemon Process                    │
+│  WhatsApp ← whatsmeow (WebSocket, E2E encrypted) │
+│  Messages → SQLite msgstore (WAL, FTS5 search)   │
+│  Safety → rate limiter, circuit breaker, audit    │
+└──────────────────────────────────────────────────┘
 ```
 
-The daemon is a long-running process that holds the WhatsApp WebSocket connection open. All other commands are short-lived clients that communicate with the daemon through a Unix domain socket using JSON-RPC. This means pairing happens once, and subsequent commands execute instantly without reconnecting.
+**How it works:**
+1. `gowa pair` — one-time WhatsApp linking (QR or phone code)
+2. `gowa daemon start` — background process holds the WhatsApp connection open
+3. All other commands are short-lived clients that talk to the daemon via Unix socket
+4. Incoming messages are automatically saved to a local SQLite database
+5. The daemon handles reconnection, circuit breaking, and graceful shutdown
 
 ## Agent Integration
 
 GOWA CLI is designed for AI agents (Claude Code, Cursor, Codex, etc.):
 
-1. **Human pairs once** in an interactive terminal: `gowa pair`
-2. **Agent starts daemon**: `gowa daemon start`
-3. **Agent sends messages**: `gowa send text --to 5511999999999 "msg" --json --accept-risk`
-4. **Agent reads chats**: `gowa chat list --json`
+```bash
+# Agent workflow
+gowa daemon start                                          # ensure connected
+gowa chat list --json                                      # discover conversations
+gowa contact search "client name" --json                   # find a contact
+gowa send text --to JID "Your report is ready" --json --accept-risk  # send message
+gowa chat messages JID --since 2024-01-15T00:00:00Z --json # check replies
+```
 
-### Why it works well for agents
+### Why it works for agents
 
-- **`--json` flag** on every command produces machine-readable output on stdout
-- **Structured errors** are written as JSON to stderr when `--json` is active
-- **Semantic exit codes** (0-7) let agents branch on error type without parsing text
-- **`--quiet` mode** outputs bare values for easy `$(gowa ...)` subshell usage
-- **`--dry-run`** lets agents validate commands without side effects
+- **`--json`** on every command → structured output on stdout
+- **Structured errors** on stderr as JSON when `--json` is active
+- **Semantic exit codes** (0=success, 2=bad input, 5=connection error, 6=rate limited, 7=session expired)
+- **`--quiet`** outputs bare values for `$(gowa ...)` subshell usage
+- **`--dry-run`** validates commands without side effects
+- **`gowa.tools.json`** — machine-readable manifest of all commands for agent discovery
 
 ## Safety
 
-GOWA CLI includes multiple safety layers to protect your WhatsApp account from bans:
+Multiple layers protect your WhatsApp account from bans:
 
 | Protection | Details |
 |-----------|---------|
-| **Rate limiter** | 3 messages/minute, 30/hour, 200/day |
-| **Risk gate** | `--accept-risk` flag required for all send operations |
+| **Rate limiter** | 3/minute, 30/hour, 200/day — atomic check+record under file lock |
+| **Circuit breaker** | 5 failures in 30min → blocks reconnection for 30min cooldown |
+| **Risk gate** | `--accept-risk` required for send (or `GOWA_RISK_ACCEPTED=true`) |
+| **Typing indicator** | Simulates composing before text messages (anti-ban) |
+| **Batch delay** | Randomized 1-5s delay between batch recipients |
 | **Dry run** | `--dry-run` validates everything without sending |
-| **Input validation** | Phone numbers, file paths, file extensions, dates |
-| **Audit log** | Every send operation is logged in JSONL format |
-| **Fail-safe recording** | Rate limit state recorded BEFORE send (not after) |
+| **Input validation** | Phone numbers (E.164), file paths, extensions, dates |
+| **Audit log** | Every send logged in JSONL with file locking and rotation |
+| **Fail-safe** | Rate limit state recorded BEFORE send, not after |
+| **Graceful shutdown** | Session flushed on SIGTERM, daemon drains active RPCs |
 
 ## Configuration
 
 ```yaml
 # ~/.config/gowa/config.yaml
 device_id: ""           # Default device JID
-output: table           # Default output format (table | json | quiet)
-risk_accepted: false    # Skip --accept-risk flag on send commands
-timeout: 30s            # Default request timeout
+output: table           # Default format (table | json | quiet)
+risk_accepted: false    # Skip --accept-risk on send commands
+timeout: 30s            # Request timeout
 ```
 
 ### Environment Variables
 
-| Variable | Maps to | Description |
-|----------|---------|-------------|
-| `GOWA_DEVICE_ID` | `device_id` | Default device JID |
-| `GOWA_OUTPUT` | `output` | Default output format |
-| `GOWA_RISK_ACCEPTED` | `risk_accepted` | Accept risk globally (useful for CI/CD) |
-| `GOWA_TIMEOUT` | `timeout` | Default request timeout |
+| Variable | Description |
+|----------|-------------|
+| `GOWA_DEVICE_ID` | Default device JID |
+| `GOWA_OUTPUT` | Default output format |
+| `GOWA_RISK_ACCEPTED` | Accept risk globally (`true` for CI/CD) |
+| `GOWA_TIMEOUT` | Request timeout |
 
 ## Exit Codes
 
-| Code | Meaning | Error Type |
-|------|---------|------------|
-| 0 | Success | — |
-| 1 | General error, parse error, daemon not running | `general`, `parse_error`, `daemon_error` |
-| 2 | Usage error, bad input | `usage_error`, `conflict` |
-| 5 | Server/connection/WhatsApp error | `server_error`, `whatsapp_error` |
-| 6 | Rate limited | `rate_limit` |
-| 7 | Session expired (re-pair required) | `auth_error` |
+| Code | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | General error, daemon not running |
+| 2 | Bad input, usage error |
+| 5 | Connection error, WhatsApp error |
+| 6 | Rate limited |
+| 7 | Session expired (re-pair required) |
 
 ## Files
 
 ```
 ~/.config/gowa/
 ├── config.yaml      # User configuration
-├── session.db       # WhatsApp session (whatsmeow SQLite)
-├── messages.db      # Message history (SQLite)
-├── state.json       # Rate limiter state
-├── audit.log        # Send operation log (JSONL)
-├── daemon.pid       # Daemon PID file
-├── daemon.log       # Daemon log output
+├── session.db       # WhatsApp session (encrypted, whatsmeow)
+├── messages.db      # Message/chat/contact store (SQLite WAL + FTS5)
+├── state.json       # Rate limiter state (file-locked)
+├── audit.log        # Send operation log (JSONL, 1MB rotation)
+├── daemon.pid       # Daemon PID
+├── daemon.log       # Daemon structured logs (JSON, 5MB rotation)
 ├── daemon.lock      # Single-instance lock
-├── daemon.token     # RPC auth token
-└── gowa.sock        # Unix domain socket (daemon IPC)
+├── daemon.token     # RPC auth token (random, 0600)
+└── gowa.sock        # Unix domain socket (JSON-RPC 2.0)
 ```
 
 ## Building from Source
@@ -173,23 +223,22 @@ cd gowa-cli
 go build -o gowa .
 ```
 
-### Build with version info
-
-```bash
-go build -ldflags "\
-  -X cmd.cliVersion=1.0.0 \
-  -X cmd.cliCommit=$(git rev-parse --short HEAD) \
-  -X cmd.cliDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  -o gowa .
-```
-
 ### Run tests
 
 ```bash
 go test ./...
 go vet ./...
+
+# E2E tests (requires paired WhatsApp)
+bash tests/e2e-test.sh [PHONE_NUMBER]
 ```
+
+## Requirements
+
+- **Go 1.25+** (required by whatsmeow)
+- **WhatsApp account** with multi-device support
+- **Interactive terminal** for initial pairing (QR code display)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — Murillo Alves
