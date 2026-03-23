@@ -22,6 +22,10 @@ coverage.out
 .DS_Store
 Thumbs.db
 
+# Environment
+.env
+.env.*
+
 # Debug
 __debug_bin*
 
