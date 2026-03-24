@@ -1,6 +1,6 @@
 {
   "name": "gowa",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "WhatsApp CLI with embedded connection via whatsmeow daemon (no external server required)",
   "module": "github.com/murilloimparavel/gowa-cli",
   "global_flags": [
@@ -39,6 +39,8 @@
     "0": "Success",
     "1": "General error, parse error, or daemon not running",
     "2": "Usage error, bad input, or conflict",
+    "3": "Not found — group does not exist or was deleted",
+    "4": "Permission error — not admin for admin-only operations",
     "5": "Server error, connection error, or WhatsApp error",
     "6": "Rate limited",
     "7": "Session expired (need re-pair)"
@@ -557,6 +559,233 @@
       "requires_daemon": true
     },
     {
+      "name": "group list",
+      "description": "List all WhatsApp groups the user is a member of. Supports name filtering and limit. Requires daemon running.",
+      "flags": [
+        {
+          "name": "--name",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Filter groups by name (case-insensitive substring match)"
+        },
+        {
+          "name": "--limit",
+          "type": "int",
+          "required": false,
+          "default": 50,
+          "description": "Maximum number of groups to display (table/quiet only; --json returns all)"
+        }
+      ],
+      "examples": [
+        "gowa group list",
+        "gowa group list --name \"dev\" --json",
+        "gowa group list --limit 10"
+      ],
+      "exit_codes": [0, 1, 5, 7],
+      "output_fields": ["jid", "name", "participant_count"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "group info",
+      "description": "Show detailed information about a WhatsApp group including metadata, settings, and optionally members with role filtering. Requires daemon running.",
+      "args": [
+        {
+          "name": "jid",
+          "required": true,
+          "description": "Group JID (e.g. 120363012345678901@g.us)"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--members",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Show group members instead of group details"
+        },
+        {
+          "name": "--role",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Filter members by role: admin, member, superadmin (requires --members)"
+        }
+      ],
+      "examples": [
+        "gowa group info 120363012345678901@g.us",
+        "gowa group info 120363012345678901@g.us --members",
+        "gowa group info 120363012345678901@g.us --members --role admin --json"
+      ],
+      "exit_codes": [0, 1, 2, 3, 5, 7],
+      "output_fields": ["jid", "name", "description", "created_at", "creator_jid", "participant_count", "is_locked", "is_announce", "is_ephemeral", "participants"],
+      "side_effects": [],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "group create",
+      "description": "Create a new WhatsApp group with optional initial members. Requires --accept-risk. Subject to group-specific rate limits (5/hour, 20/day). Requires daemon running.",
+      "args": [
+        {
+          "name": "name",
+          "required": true,
+          "description": "Group name (1-25 characters)"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--members",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Comma-separated phone numbers for initial group members"
+        },
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk"
+        },
+        {
+          "name": "--dry-run",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Preview without creating the group"
+        }
+      ],
+      "examples": [
+        "gowa group create \"Project Team\" --accept-risk",
+        "gowa group create \"Dev Chat\" --members 5511999999999,5511888888888 --accept-risk",
+        "gowa group create \"Test Group\" --dry-run --accept-risk"
+      ],
+      "exit_codes": [0, 1, 2, 5, 6, 7],
+      "output_fields": ["jid", "name", "participant_count"],
+      "side_effects": ["creates WhatsApp group via daemon RPC", "updates rate limit state"],
+      "idempotent": false,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "group leave",
+      "description": "Leave a WhatsApp group. This action is irreversible — you will need a new invite to rejoin. Requires --accept-risk. Requires daemon running.",
+      "args": [
+        {
+          "name": "jid",
+          "required": true,
+          "description": "Group JID (e.g. 120363012345678901@g.us)"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk"
+        },
+        {
+          "name": "--dry-run",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Preview without leaving the group"
+        }
+      ],
+      "examples": [
+        "gowa group leave 120363012345678901@g.us --accept-risk",
+        "gowa group leave 120363012345678901@g.us --dry-run --accept-risk"
+      ],
+      "exit_codes": [0, 1, 2, 3, 5, 7],
+      "output_fields": ["status", "jid"],
+      "side_effects": ["leaves WhatsApp group via daemon RPC"],
+      "idempotent": false,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "group invite-link",
+      "description": "Get the invite link for a WhatsApp group. Optionally reset (revoke and regenerate) the link with --reset (admin only, requires --accept-risk). Requires daemon running.",
+      "args": [
+        {
+          "name": "jid",
+          "required": true,
+          "description": "Group JID (e.g. 120363012345678901@g.us)"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--reset",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Generate a new invite link (admin only, requires --accept-risk)"
+        },
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk (required for --reset)"
+        }
+      ],
+      "examples": [
+        "gowa group invite-link 120363012345678901@g.us",
+        "gowa group invite-link 120363012345678901@g.us --reset --accept-risk",
+        "gowa group invite-link 120363012345678901@g.us --quiet"
+      ],
+      "exit_codes": [0, 1, 2, 4, 5, 7],
+      "output_fields": ["link"],
+      "side_effects": ["with --reset: revokes existing invite link and generates new one"],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
+      "name": "group join",
+      "description": "Join a WhatsApp group via invite link or invite code. Requires --accept-risk. Subject to group-specific rate limits (5/hour, 20/day). Requires daemon running.",
+      "args": [
+        {
+          "name": "link-or-code",
+          "required": true,
+          "description": "WhatsApp invite URL (https://chat.whatsapp.com/...) or invite code"
+        }
+      ],
+      "flags": [
+        {
+          "name": "--accept-risk",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Acknowledge WhatsApp ban risk"
+        },
+        {
+          "name": "--dry-run",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Preview without joining the group"
+        }
+      ],
+      "examples": [
+        "gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --accept-risk",
+        "gowa group join AbCdEfGhIjKl --accept-risk",
+        "gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --dry-run --accept-risk"
+      ],
+      "exit_codes": [0, 1, 2, 5, 6, 7],
+      "output_fields": ["jid", "name"],
+      "side_effects": ["joins WhatsApp group via daemon RPC", "updates rate limit state"],
+      "idempotent": false,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
       "name": "logout",
       "description": "Unlink WhatsApp session and clean up local data. Optionally purge all local state with --purge.",
       "flags": [
@@ -704,6 +933,11 @@
       "per_minute": 3,
       "per_hour": 30,
       "per_day": 200
+    },
+    "group_rate_limits": {
+      "per_hour": 5,
+      "per_day": 20,
+      "applies_to": ["group create", "group join"]
     },
     "requires_risk_acceptance": true,
     "risk_acceptance_methods": [

@@ -1,6 +1,6 @@
 # GOWA CLI -- Architecture Map & Knowledge Graph
 
-**Version:** 0.5.0
+**Version:** 0.6.0
 **Module:** `github.com/murilloimparavel/gowa-cli`
 **Go:** 1.25.0
 **Generated:** 2026-03-22
@@ -25,6 +25,7 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 |  | cmd/logout.go    |  | daemon.go |  | cmd/chat.go              |  |
 |  | cmd/version.go   |  |           |  | cmd/contact.go           |  |
 |  | cmd/completion.go|  |           |  | cmd/device.go            |  |
+|  |                  |  |           |  | cmd/group.go             |  |
 |  +--------+---------+  +-----+-----+  +------------+-------------+  |
 |           |                   |                      |                |
 |    [Direct WA access]  [Daemon mgmt]          [Via DaemonClient]     |
@@ -60,11 +61,12 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 |               v                +----------------------------------+  |
 |  +-------------------------+                                         |
 |  | registerHandlers()      |   +----------------------------------+  |
-|  | 17 RPC methods          |   | whatsapp/client.go               |  |
+|  | 23 RPC methods          |   | whatsapp/client.go               |  |
 |  | daemon.*, chat.*,       |   | WaClient (whatsmeow wrapper)     |  |
 |  | contact.*, send.*,      |   | Connect, SendText/Image/File     |  |
-|  | device.*, safety.*,     |   | Typing indicator (anti-ban)      |  |
-|  | message.*               |   +----------------------------------+  |
+|  | device.*, safety.*,     |   | GroupManager interface            |  |
+|  | group.*                 |   | Typing indicator (anti-ban)      |  |
+|  |                         |   +----------------------------------+  |
 |  +-------------------------+                                         |
 |               |                +----------------------------------+  |
 |               v                | safety/circuitbreaker.go         |  |
@@ -97,7 +99,7 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 | `internal/clierr` | Structured error type for CLI | `CLIError` (Type, Code, Message, Recovery) | `Error()`, `ExitCode()` |
 | `internal/config` | Viper-based YAML config management | `Config` | `New()`, `Save()`, `DeviceID()`, `OutputFormat()` |
 | `internal/daemon` | Background daemon lifecycle and RPC | `Daemon`, `Server`, `Client`, `Paths` | `Start()`, `Stop()`, `RunForeground()`, `Register()`, `Serve()`, `Shutdown()`, `Call()` |
-| `internal/whatsapp` | whatsmeow wrapper with clean Go API | `WaClient`, `Messenger` (interface) | `NewWaClient()`, `Connect()`, `SendText()`, `SendImage()`, `SendFile()`, `Close()` |
+| `internal/whatsapp` | whatsmeow wrapper with clean Go API | `WaClient`, `Messenger` (interface), `GroupManager` (interface), `GroupSummary`, `GroupDetail`, `GroupMember` | `NewWaClient()`, `Connect()`, `SendText()`, `SendImage()`, `SendFile()`, `Close()`, `GetJoinedGroups()`, `GetGroupInfo()`, `CreateGroup()`, `LeaveGroup()`, `GetGroupInviteLink()`, `JoinGroupWithLink()` |
 | `internal/msgstore` | SQLite message/chat/contact storage | `MsgStore`, `Message`, `Chat`, `Contact`, `MessageFilter` | `SaveMessage()`, `GetMessages()`, `SearchMessages()`, `UpsertChat()`, `GetChats()`, `UpsertContact()` |
 | `internal/safety` | Rate limiting, circuit breaker, audit, validation | `CircuitBreaker`, `RateStatus`, `AuditEntry`, `State` | `CheckAndRecordSend()`, `GetRateStatus()`, `NewCircuitBreaker()`, `Allow()`, `ValidatePhone()` |
 | `internal/service` | Business logic layer (Messenger abstraction) | `DaemonMessenger` | `SendText()`, `SendImage()`, `SendFile()` |
@@ -225,6 +227,12 @@ All files are chmod 0600.
 | `send.file` | `{to, file}` | `{message_id, timestamp, status}` |
 | `safety.rate-status` | -- | `{minute_remaining, hour_remaining, day_remaining, ...}` |
 | `device.status` | -- | `{connected, logged_in, needs_pairing}` |
+| `group.list` | -- | `[GroupSummary, ...]` |
+| `group.info` | `{jid}` | `GroupDetail` (with participants) |
+| `group.create` | `{name, participants}` | `GroupDetail` |
+| `group.leave` | `{jid}` | `{status: "left"}` |
+| `group.inviteLink` | `{jid, reset}` | `{link}` |
+| `group.join` | `{code}` | `{jid, name}` |
 
 ---
 
@@ -270,6 +278,8 @@ All files are chmod 0600.
 | 0 | Success | Any successful command |
 | 1 | General error | Daemon not running, config error, parse error |
 | 2 | Usage error | Invalid phone, conflicting flags, bad input |
+| 3 | Not found | Group does not exist or was deleted |
+| 4 | Permission error | Not admin for admin-only group operations |
 | 5 | Connection/WhatsApp error | Not connected, message timeout, RPC failure |
 | 6 | Rate limited | Exceeded 3/min, 30/hr, or 200/day |
 | 7 | Session expired | No session, need re-pair |

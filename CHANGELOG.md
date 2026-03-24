@@ -7,6 +7,21 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-03-23
+
+### Added
+- `gowa group list` — List all joined WhatsApp groups with `--name` filter and `--limit`
+- `gowa group info <jid>` — Show group details with `--members` and `--role` filter
+- `gowa group create <name>` — Create groups with optional `--members`
+- `gowa group leave <jid>` — Leave a group (requires `--accept-risk`)
+- `gowa group invite-link <jid>` — Get/reset group invite link
+- `gowa group join <link>` — Join group via invite link or code
+- Group-specific rate limiting: 5/hour, 20/day for create/join operations
+- New exit codes: 3 (not_found), 4 (permission_error)
+- GroupManager interface for testable group operations
+- Group-specific error translation (permission denied, not found, group full)
+- Validation helpers: ValidateGroupJID, ValidateGroupName, ParseInviteCode
+
 ## [0.5.0] - 2026-03-23
 
 ### Added
@@ -138,7 +153,8 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Output formatters: JSON, table, quiet
 - Colored terminal output with `--no-color` option
 
-[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/murilloimparavel/gowa-cli/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/murilloimparavel/gowa-cli/compare/v0.2.0...v0.3.0

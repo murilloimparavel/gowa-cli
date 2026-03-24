@@ -26,6 +26,12 @@
   - [gowa send file](#gowa-send-file)
   - [gowa chat list](#gowa-chat-list)
   - [gowa chat messages](#gowa-chat-messages)
+  - [gowa group list](#gowa-group-list)
+  - [gowa group info](#gowa-group-info)
+  - [gowa group create](#gowa-group-create)
+  - [gowa group leave](#gowa-group-leave)
+  - [gowa group invite-link](#gowa-group-invite-link)
+  - [gowa group join](#gowa-group-join)
   - [gowa api](#gowa-api)
   - [gowa completion](#gowa-completion)
   - [gowa version](#gowa-version)
@@ -552,6 +558,239 @@ gowa chat messages GROUP_JID --json --search "meeting"
 **Notes:**
 - Date values must be in RFC3339 format (e.g., `2024-01-15T10:30:00Z`).
 - Invalid date formats produce a descriptive error with the expected format.
+
+---
+
+### gowa group list
+
+List all WhatsApp groups the user is a member of.
+
+**Synopsis:**
+```
+gowa group list [flags]
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--name` | string | `""` | Filter groups by name (case-insensitive substring match) |
+| `--limit` | int | `50` | Maximum number of groups to display (table/quiet only; `--json` returns all) |
+
+**Output columns:** `JID`, `NAME`, `MEMBERS`
+
+**Examples:**
+```bash
+gowa group list
+gowa group list --name "dev" --json
+gowa group list --limit 10
+```
+
+**Exit codes:** `0` (success), `1` (daemon error), `5` (connection error), `7` (session expired)
+
+**RPC method:** `group.list` — Params: `{}` — Response: `[{jid, name, participant_count}, ...]`
+
+---
+
+### gowa group info
+
+Show detailed information about a WhatsApp group, including metadata, settings, and optionally members.
+
+**Synopsis:**
+```
+gowa group info <jid> [flags]
+```
+
+**Arguments:**
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `jid` | **Yes** | Group JID (e.g. `120363012345678901@g.us`) |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--members` | bool | `false` | Show group members instead of group details |
+| `--role` | string | `""` | Filter members by role: `admin`, `member`, `superadmin` (requires `--members`) |
+
+**Output (default):** Single object with `jid`, `name`, `description`, `created_at`, `creator_jid`, `participant_count`, `is_locked`, `is_announce`, `is_ephemeral`
+
+**Output (--members):** Table with columns `JID`, `NAME`, `ROLE`
+
+**Examples:**
+```bash
+gowa group info 120363012345678901@g.us
+gowa group info 120363012345678901@g.us --members
+gowa group info 120363012345678901@g.us --members --role admin --json
+```
+
+**Exit codes:** `0` (success), `2` (invalid JID), `3` (group not found), `5` (connection error), `7` (session expired)
+
+**RPC method:** `group.info` — Params: `{jid}` — Response: `{jid, name, description, created_at, creator_jid, participant_count, is_locked, is_announce, is_ephemeral, participants: [{jid, display_name, role}]}`
+
+---
+
+### gowa group create
+
+Create a new WhatsApp group with optional initial members.
+
+**Synopsis:**
+```
+gowa group create <name> [flags]
+```
+
+**Arguments:**
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `name` | **Yes** | Group name (1-25 characters) |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--members` | string | `""` | Comma-separated phone numbers for initial group members |
+| `--accept-risk` | bool | `false` | Acknowledge WhatsApp ban risk (required) |
+| `--dry-run` | bool | `false` | Preview without creating the group |
+
+**Examples:**
+```bash
+gowa group create "Project Team" --accept-risk
+gowa group create "Dev Chat" --members 5511999999999,5511888888888 --accept-risk
+gowa group create "Test Group" --dry-run --accept-risk
+```
+
+**Exit codes:** `0` (success), `2` (invalid name or phone), `5` (connection error), `6` (rate limited), `7` (session expired)
+
+**RPC method:** `group.create` — Params: `{name, participants: [phone, ...]}` — Response: `{jid, name, participant_count, ...}`
+
+**Notes:**
+- Subject to group-specific rate limits: 5/hour, 20/day.
+- Group names must be 1-25 characters.
+- Phone numbers are validated in E.164 format.
+
+---
+
+### gowa group leave
+
+Leave a WhatsApp group. This action is irreversible.
+
+**Synopsis:**
+```
+gowa group leave <jid> [flags]
+```
+
+**Arguments:**
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `jid` | **Yes** | Group JID (e.g. `120363012345678901@g.us`) |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--accept-risk` | bool | `false` | Acknowledge WhatsApp ban risk (required) |
+| `--dry-run` | bool | `false` | Preview without leaving the group |
+
+**Examples:**
+```bash
+gowa group leave 120363012345678901@g.us --accept-risk
+gowa group leave 120363012345678901@g.us --dry-run --accept-risk
+```
+
+**Exit codes:** `0` (success), `2` (invalid JID), `3` (group not found), `5` (connection error), `7` (session expired)
+
+**RPC method:** `group.leave` — Params: `{jid}` — Response: `{status: "left"}`
+
+---
+
+### gowa group invite-link
+
+Get or reset the invite link for a WhatsApp group.
+
+**Synopsis:**
+```
+gowa group invite-link <jid> [flags]
+```
+
+**Arguments:**
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `jid` | **Yes** | Group JID (e.g. `120363012345678901@g.us`) |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--reset` | bool | `false` | Generate a new invite link (admin only, requires `--accept-risk`) |
+| `--accept-risk` | bool | `false` | Acknowledge WhatsApp ban risk (required for `--reset`) |
+
+**Examples:**
+```bash
+gowa group invite-link 120363012345678901@g.us
+gowa group invite-link 120363012345678901@g.us --reset --accept-risk
+gowa group invite-link 120363012345678901@g.us --quiet
+```
+
+**Exit codes:** `0` (success), `2` (invalid JID), `4` (permission error / not admin), `5` (connection error), `7` (session expired)
+
+**RPC method:** `group.inviteLink` — Params: `{jid, reset}` — Response: `{link}`
+
+---
+
+### gowa group join
+
+Join a WhatsApp group via invite link or invite code.
+
+**Synopsis:**
+```
+gowa group join <link-or-code> [flags]
+```
+
+**Arguments:**
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `link-or-code` | **Yes** | WhatsApp invite URL (`https://chat.whatsapp.com/...`) or invite code |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--accept-risk` | bool | `false` | Acknowledge WhatsApp ban risk (required) |
+| `--dry-run` | bool | `false` | Preview without joining the group |
+
+**Examples:**
+```bash
+gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --accept-risk
+gowa group join AbCdEfGhIjKl --accept-risk
+gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --dry-run --accept-risk
+```
+
+**Exit codes:** `0` (success), `2` (invalid link or code), `3` (group not found), `5` (connection error), `6` (rate limited), `7` (session expired)
+
+**RPC method:** `group.join` — Params: `{code}` — Response: `{jid, name}`
+
+**Notes:**
+- Subject to group-specific rate limits: 5/hour, 20/day.
+- Accepts full URL (`https://chat.whatsapp.com/...`) or bare invite code.
+- The invite code is automatically extracted from the URL.
+
+---
+
+### Sending to Groups
+
+There is no separate `group send` command. To send messages to a group, use the existing `gowa send text` command with a group JID (`@g.us`):
+
+```bash
+gowa send text --to 120363012345678901@g.us "Hello group!" --accept-risk
+gowa send image --to 120363012345678901@g.us --file photo.jpg --accept-risk
+```
+
+Group JIDs can be obtained from `gowa group list --json`.
 
 ---
 

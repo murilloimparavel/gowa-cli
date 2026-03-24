@@ -111,3 +111,91 @@ func TestValidateRFC3339_Invalid(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateGroupJID_Valid(t *testing.T) {
+	tests := []string{
+		"120363012345678901@g.us",
+		"999999999@g.us",
+	}
+	for _, jid := range tests {
+		if err := ValidateGroupJID(jid); err != nil {
+			t.Errorf("ValidateGroupJID(%q) = %v, want nil", jid, err)
+		}
+	}
+}
+
+func TestValidateGroupJID_Invalid(t *testing.T) {
+	tests := []struct {
+		name string
+		jid  string
+	}{
+		{"user JID", "5511999999999@s.whatsapp.net"},
+		{"empty string", ""},
+		{"no suffix", "120363012345678901"},
+		{"wrong suffix", "120363012345678901@c.us"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidateGroupJID(tt.jid); err == nil {
+				t.Errorf("ValidateGroupJID(%q) = nil, want error", tt.jid)
+			}
+		})
+	}
+}
+
+func TestValidateGroupName_Valid(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{"single char", "A"},
+		{"max 25 chars", "1234567890123456789012345"},
+		{"normal name", "Dev Team"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidateGroupName(tt.input); err != nil {
+				t.Errorf("ValidateGroupName(%q) = %v, want nil", tt.input, err)
+			}
+		})
+	}
+}
+
+func TestValidateGroupName_Invalid(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{"empty", ""},
+		{"26 chars", "12345678901234567890123456"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidateGroupName(tt.input); err == nil {
+				t.Errorf("ValidateGroupName(%q) = nil, want error", tt.input)
+			}
+		})
+	}
+}
+
+func TestParseInviteCode_FullURL(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"https URL", "https://chat.whatsapp.com/AbCdEfGhIjKl", "AbCdEfGhIjKl"},
+		{"http URL", "http://chat.whatsapp.com/XyZ123", "XyZ123"},
+		{"code only", "AbCdEfGhIjKl", "AbCdEfGhIjKl"},
+		{"URL with trailing spaces", "https://chat.whatsapp.com/AbCdEfGhIjKl  ", "AbCdEfGhIjKl"},
+		{"code with spaces", "  AbCdEfGhIjKl  ", "AbCdEfGhIjKl"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ParseInviteCode(tt.input)
+			if got != tt.want {
+				t.Errorf("ParseInviteCode(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}

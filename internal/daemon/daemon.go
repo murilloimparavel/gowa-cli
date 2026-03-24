@@ -851,4 +851,113 @@ func (d *Daemon) registerHandlers() {
 		}, nil
 	})
 
+	// Group operations (via WhatsApp)
+	d.server.Register("group.list", func(params json.RawMessage) (interface{}, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.wa.GetJoinedGroups(ctx)
+	})
+
+	d.server.Register("group.info", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("'jid' is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.wa.GetGroupInfo(ctx, p.JID)
+	})
+
+	d.server.Register("group.create", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			Name         string   `json:"name"`
+			Participants []string `json:"participants"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.Name == "" {
+			return nil, fmt.Errorf("'name' is required")
+		}
+		if len(p.Participants) == 0 {
+			return nil, fmt.Errorf("'participants' is required")
+		}
+
+		if err := safety.CheckAndRecordGroupOp(statePath, "group_create"); err != nil {
+			return nil, err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return d.wa.CreateGroup(ctx, p.Name, p.Participants)
+	})
+
+	d.server.Register("group.leave", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("'jid' is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return nil, d.wa.LeaveGroup(ctx, p.JID)
+	})
+
+	d.server.Register("group.inviteLink", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID   string `json:"jid"`
+			Reset bool   `json:"reset"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("'jid' is required")
+		}
+		timeout := 15 * time.Second
+		if p.Reset {
+			timeout = 30 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		link, err := d.wa.GetGroupInviteLink(ctx, p.JID, p.Reset)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"link": link}, nil
+	})
+
+	d.server.Register("group.join", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.Code == "" {
+			return nil, fmt.Errorf("'code' is required")
+		}
+
+		if err := safety.CheckAndRecordGroupOp(statePath, "group_join"); err != nil {
+			return nil, err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		jid, err := d.wa.JoinGroupWithLink(ctx, p.Code)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"jid": jid}, nil
+	})
+
 }

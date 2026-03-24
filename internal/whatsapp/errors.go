@@ -90,6 +90,36 @@ func wrapError(operation string, err error) *clierr.CLIError {
 			Original: err,
 		}
 
+	// Group-specific errors
+	case strings.Contains(err.Error(), "not authorized"),
+		strings.Contains(err.Error(), "not admin"),
+		strings.Contains(err.Error(), "forbidden"):
+		return &clierr.CLIError{
+			Type:     "permission_error",
+			Code:     4,
+			Message:  fmt.Sprintf("Permission denied (%s): %s", operation, err.Error()),
+			Recovery: "You must be a group admin for this operation",
+			Original: err,
+		}
+	case strings.Contains(err.Error(), "not found"),
+		strings.Contains(err.Error(), "item-not-found"):
+		return &clierr.CLIError{
+			Type:     "not_found",
+			Code:     3,
+			Message:  fmt.Sprintf("Not found (%s): %s", operation, err.Error()),
+			Recovery: "Group may have been deleted or JID is incorrect",
+			Original: err,
+		}
+	case strings.Contains(err.Error(), "group is full"),
+		strings.Contains(err.Error(), "participants limit"):
+		return &clierr.CLIError{
+			Type:     "whatsapp_error",
+			Code:     5,
+			Message:  fmt.Sprintf("Group full (%s): %s", operation, err.Error()),
+			Recovery: "Group has reached maximum capacity (1024 members)",
+			Original: err,
+		}
+
 	// "no LID found" — upstream whatsmeow issue after fresh pairing
 	case strings.Contains(err.Error(), "no LID found"):
 		return &clierr.CLIError{

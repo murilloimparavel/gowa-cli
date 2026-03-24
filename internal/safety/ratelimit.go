@@ -29,6 +29,14 @@ var DefaultLimits = RateLimits{
 	PerDay:    200,
 }
 
+// GroupLimits defines the rate thresholds for group create/join operations.
+// More conservative than message sending because WhatsApp is stricter on group ops.
+var GroupLimits = RateLimits{
+	PerMinute: 0, // no per-minute limit for group ops
+	PerHour:   5,
+	PerDay:    20,
+}
+
 // rateLimitResult holds details when a limit is exceeded.
 type rateLimitResult struct {
 	count       int
@@ -36,9 +44,10 @@ type rateLimitResult struct {
 	waitSeconds int
 }
 
-// checkLimits evaluates message counts against the provided limits and returns
-// a rateLimitResult if any window is exceeded, or nil if all are within bounds.
-func checkLimits(state *State, now time.Time, limits RateLimits) *rateLimitResult {
+// checkLimits evaluates timestamp counts against the provided limits and
+// returns a rateLimitResult if any window is exceeded, or nil if all are
+// within bounds. When a limit value is 0 that window is skipped (no limit).
+func checkLimits(timestamps []string, now time.Time, limits RateLimits) *rateLimitResult {
 	type window struct {
 		duration time.Duration
 		limit    int
@@ -52,11 +61,15 @@ func checkLimits(state *State, now time.Time, limits RateLimits) *rateLimitResul
 	}
 
 	for _, w := range windows {
+		if w.limit == 0 {
+			continue // skip disabled windows
+		}
+
 		cutoff := now.Add(-w.duration)
 		var count int
 		var oldest time.Time
 
-		for _, ts := range state.MessagesSent {
+		for _, ts := range timestamps {
 			t, err := time.Parse(time.RFC3339, ts)
 			if err != nil {
 				continue
@@ -136,7 +149,7 @@ func CheckAndRecordSend(statePath string) error {
 
 	// 4. Check rate limits.
 	now := time.Now().UTC()
-	result := checkLimits(&state, now, DefaultLimits)
+	result := checkLimits(state.MessagesSent, now, DefaultLimits)
 	if result != nil {
 		return rateLimitError(result)
 	}
@@ -182,6 +195,111 @@ func rateLimitError(r *rateLimitResult) *clierr.CLIError {
 	}
 }
 
+// CheckAndRecordGroupOp atomically checks the group rate limit and records a
+// new group operation (create or join) under a single file lock acquisition.
+func CheckAndRecordGroupOp(statePath string, opType string) error {
+	// 1. Acquire file lock directly (not via LoadState/SaveState).
+	lock := flock.New(statePath + ".lock")
+	if err := lock.Lock(); err != nil {
+		return fmt.Errorf("acquiring lock: %w", err)
+	}
+	defer lock.Unlock()
+
+	// 2. Read state file directly.
+	var state State
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("reading state file: %w", err)
+		}
+		state.MessagesSent = []string{}
+	} else {
+		if err := json.Unmarshal(data, &state); err != nil {
+			slog.Warn("state file corrupted in CheckAndRecordGroupOp, resetting to empty state",
+				"path", statePath,
+				"error", err,
+			)
+			corruptedPath := statePath + ".corrupted"
+			_ = os.Rename(statePath, corruptedPath)
+
+			auditPath := filepath.Join(filepath.Dir(statePath), "audit.log")
+			LogSendOperationTo(auditPath, AuditEntry{
+				Timestamp:    time.Now().UTC().Format(time.RFC3339),
+				Operation:    "state_corruption_recovery",
+				Result:       "auto_reset",
+				ErrorMessage: fmt.Sprintf("corrupted state renamed to %s: %v", corruptedPath, err),
+			})
+
+			state.MessagesSent = []string{}
+		}
+		if state.MessagesSent == nil {
+			state.MessagesSent = []string{}
+		}
+	}
+
+	// 3. Clean expired entries.
+	state.CleanExpiredEntries()
+
+	// 4. Select timestamps array based on opType.
+	var timestamps *[]string
+	switch opType {
+	case "group_create":
+		timestamps = &state.GroupCreateTimestamps
+	case "group_join":
+		timestamps = &state.GroupJoinTimestamps
+	default:
+		return fmt.Errorf("unknown group op type: %s", opType)
+	}
+
+	// 5. Check rate limits.
+	now := time.Now().UTC()
+	result := checkLimits(*timestamps, now, GroupLimits)
+	if result != nil {
+		return groupRateLimitError(result, opType)
+	}
+
+	// 6. Record: append current timestamp.
+	*timestamps = append(*timestamps, now.Format(time.RFC3339))
+
+	// 7. Save state atomically (temp file + rename) without SaveState's own lock.
+	dir := filepath.Dir(statePath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("creating state directory: %w", err)
+	}
+
+	out, err := json.MarshalIndent(&state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling state: %w", err)
+	}
+
+	tmpFile := statePath + ".tmp"
+	if err := os.WriteFile(tmpFile, out, 0600); err != nil {
+		return fmt.Errorf("writing temp file: %w", err)
+	}
+
+	if err := os.Rename(tmpFile, statePath); err != nil {
+		os.Remove(tmpFile) // best-effort cleanup
+		return fmt.Errorf("renaming temp file: %w", err)
+	}
+
+	return nil
+}
+
+// groupRateLimitError constructs a *clierr.CLIError with exit code 6 from a
+// rateLimitResult for group operations.
+func groupRateLimitError(r *rateLimitResult, opType string) *clierr.CLIError {
+	return &clierr.CLIError{
+		Type: "rate_limit",
+		Code: 6,
+		Message: fmt.Sprintf(
+			"Rate limit exceeded: %d %s operations in last %s. Wait %d seconds.",
+			r.count, opType, r.period, r.waitSeconds,
+		),
+		Recovery: fmt.Sprintf("Wait before trying again. Limit: %d/hour, %d/day for %s",
+			GroupLimits.PerHour, GroupLimits.PerDay, opType),
+	}
+}
+
 // RateStatus holds the remaining quota for each time window.
 type RateStatus struct {
 	MinuteRemaining int `json:"minute_remaining"`
@@ -190,6 +308,13 @@ type RateStatus struct {
 	MinuteLimit     int `json:"minute_limit"`
 	HourLimit       int `json:"hour_limit"`
 	DayLimit        int `json:"day_limit"`
+	// Group operation counters
+	GroupCreateHourRemaining int `json:"group_create_hour_remaining"`
+	GroupCreateDayRemaining  int `json:"group_create_day_remaining"`
+	GroupJoinHourRemaining   int `json:"group_join_hour_remaining"`
+	GroupJoinDayRemaining    int `json:"group_join_day_remaining"`
+	GroupHourLimit           int `json:"group_hour_limit"`
+	GroupDayLimit            int `json:"group_day_limit"`
 }
 
 // GetRateStatus returns remaining quotas for each rate limit window.
@@ -202,10 +327,10 @@ func GetRateStatus(statePath string) (*RateStatus, error) {
 
 	now := time.Now().UTC()
 
-	countInWindow := func(d time.Duration) int {
+	countInWindow := func(timestamps []string, d time.Duration) int {
 		cutoff := now.Add(-d)
 		count := 0
-		for _, ts := range state.MessagesSent {
+		for _, ts := range timestamps {
 			t, err := time.Parse(time.RFC3339, ts)
 			if err != nil {
 				continue
@@ -218,12 +343,18 @@ func GetRateStatus(statePath string) (*RateStatus, error) {
 	}
 
 	return &RateStatus{
-		MinuteRemaining: max(0, DefaultLimits.PerMinute-countInWindow(time.Minute)),
-		HourRemaining:   max(0, DefaultLimits.PerHour-countInWindow(time.Hour)),
-		DayRemaining:    max(0, DefaultLimits.PerDay-countInWindow(24*time.Hour)),
-		MinuteLimit:     DefaultLimits.PerMinute,
-		HourLimit:       DefaultLimits.PerHour,
-		DayLimit:        DefaultLimits.PerDay,
+		MinuteRemaining:          max(0, DefaultLimits.PerMinute-countInWindow(state.MessagesSent, time.Minute)),
+		HourRemaining:            max(0, DefaultLimits.PerHour-countInWindow(state.MessagesSent, time.Hour)),
+		DayRemaining:             max(0, DefaultLimits.PerDay-countInWindow(state.MessagesSent, 24*time.Hour)),
+		MinuteLimit:              DefaultLimits.PerMinute,
+		HourLimit:                DefaultLimits.PerHour,
+		DayLimit:                 DefaultLimits.PerDay,
+		GroupCreateHourRemaining: max(0, GroupLimits.PerHour-countInWindow(state.GroupCreateTimestamps, time.Hour)),
+		GroupCreateDayRemaining:  max(0, GroupLimits.PerDay-countInWindow(state.GroupCreateTimestamps, 24*time.Hour)),
+		GroupJoinHourRemaining:   max(0, GroupLimits.PerHour-countInWindow(state.GroupJoinTimestamps, time.Hour)),
+		GroupJoinDayRemaining:    max(0, GroupLimits.PerDay-countInWindow(state.GroupJoinTimestamps, 24*time.Hour)),
+		GroupHourLimit:           GroupLimits.PerHour,
+		GroupDayLimit:            GroupLimits.PerDay,
 	}, nil
 }
 

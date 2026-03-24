@@ -14,7 +14,9 @@ import (
 
 // State holds persistent rate limiter state across CLI invocations.
 type State struct {
-	MessagesSent []string `json:"messages_sent"`
+	MessagesSent          []string `json:"messages_sent"`
+	GroupCreateTimestamps []string `json:"group_create_timestamps,omitempty"`
+	GroupJoinTimestamps   []string `json:"group_join_timestamps,omitempty"`
 }
 
 // DefaultStatePath returns the default path for the state file:
@@ -119,15 +121,23 @@ func SaveState(statePath string, state *State) error {
 }
 
 // CleanExpiredEntries removes timestamps older than 24 hours from
-// MessagesSent.
+// MessagesSent, GroupCreateTimestamps, and GroupJoinTimestamps.
 func (s *State) CleanExpiredEntries() {
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
-	kept := make([]string, 0, len(s.MessagesSent))
 
-	for _, ts := range s.MessagesSent {
+	s.MessagesSent = cleanTimestamps(s.MessagesSent, cutoff)
+	s.GroupCreateTimestamps = cleanTimestamps(s.GroupCreateTimestamps, cutoff)
+	s.GroupJoinTimestamps = cleanTimestamps(s.GroupJoinTimestamps, cutoff)
+}
+
+// cleanTimestamps filters a slice of RFC3339 timestamps, keeping only those
+// at or after the cutoff. Unparseable entries are preserved to avoid silent
+// data loss.
+func cleanTimestamps(timestamps []string, cutoff time.Time) []string {
+	kept := make([]string, 0, len(timestamps))
+	for _, ts := range timestamps {
 		t, err := time.Parse(time.RFC3339, ts)
 		if err != nil {
-			// Keep unparseable entries to avoid silent data loss.
 			kept = append(kept, ts)
 			continue
 		}
@@ -135,6 +145,5 @@ func (s *State) CleanExpiredEntries() {
 			kept = append(kept, ts)
 		}
 	}
-
-	s.MessagesSent = kept
+	return kept
 }

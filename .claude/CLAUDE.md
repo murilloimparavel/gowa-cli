@@ -26,6 +26,7 @@ cmd/                    # Cobra command definitions (one file per command group)
   logout.go             # logout [--purge] (unlink WhatsApp + cleanup)
   version.go            # version
   completion.go         # completion bash|zsh|fish|powershell
+  group.go              # group list | info | create | leave | invite-link | join
 
 internal/
   clierr/               # Shared error types
@@ -147,6 +148,8 @@ These rules protect users from WhatsApp account bans. Never bypass them.
 | 0 | Success | — |
 | 1 | General error / parse error / daemon not running | general, parse_error, daemon_error |
 | 2 | Usage error / bad input | usage_error, conflict |
+| 3 | Not found / group does not exist | not_found |
+| 4 | Permission error / not admin | permission_error |
 | 5 | Server error / connection error / WhatsApp error | server_error, whatsapp_error |
 | 6 | Rate limited | rate_limit |
 | 7 | Session expired (need re-pair) | auth_error |

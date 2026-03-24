@@ -154,6 +154,31 @@ func TestCleanExpiredEntries_KeepsRecent(t *testing.T) {
 	}
 }
 
+func TestCleanExpiredEntries_CleansAllThreeArrays(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-25 * time.Hour).Format(time.RFC3339)
+	recent := now.Add(-1 * time.Hour).Format(time.RFC3339)
+
+	state := &State{
+		MessagesSent:          []string{old, recent},
+		GroupCreateTimestamps: []string{old, recent, "unparseable"},
+		GroupJoinTimestamps:   []string{old},
+	}
+
+	state.CleanExpiredEntries()
+
+	if len(state.MessagesSent) != 1 || state.MessagesSent[0] != recent {
+		t.Errorf("MessagesSent: expected [%s], got %v", recent, state.MessagesSent)
+	}
+	// recent + unparseable should remain
+	if len(state.GroupCreateTimestamps) != 2 {
+		t.Errorf("GroupCreateTimestamps: expected 2 entries, got %d: %v", len(state.GroupCreateTimestamps), state.GroupCreateTimestamps)
+	}
+	if len(state.GroupJoinTimestamps) != 0 {
+		t.Errorf("GroupJoinTimestamps: expected 0 entries, got %d: %v", len(state.GroupJoinTimestamps), state.GroupJoinTimestamps)
+	}
+}
+
 func TestCleanExpiredEntries_PreservesUnparseable(t *testing.T) {
 	unparseable := "not-a-timestamp"
 	old := time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)

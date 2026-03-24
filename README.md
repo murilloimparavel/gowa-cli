@@ -82,6 +82,38 @@ gowa contact search "João" --json
 | `gowa contact list [--limit N]` | List WhatsApp contacts |
 | `gowa contact search "name"` | Search contacts by name or phone |
 
+### Group Management
+
+| Command | Description |
+|---------|-------------|
+| `gowa group list [--name FILTER]` | List joined groups |
+| `gowa group info JID [--members] [--role ROLE]` | Group details and member list |
+| `gowa group create NAME [--members PHONES]` | Create a new group |
+| `gowa group leave JID` | Leave a group (irreversible) |
+| `gowa group invite-link JID [--reset]` | Get or reset group invite link |
+| `gowa group join LINK` | Join a group via invite link or code |
+
+```bash
+# List your groups
+gowa group list
+gowa group list --name "dev" --json
+
+# Group details and members
+gowa group info 120363012345678901@g.us
+gowa group info 120363012345678901@g.us --members --role admin
+
+# Create a group
+gowa group create "Project Team" --members 5511999999999,5511888888888 --accept-risk
+
+# Join via invite link
+gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --accept-risk
+
+# Send to a group (uses existing send command with group JID)
+gowa send text --to 120363012345678901@g.us "Hello group!" --accept-risk
+```
+
+> **Note:** There is no separate `group send` command. To send messages to a group, use `gowa send text --to <group-jid>` with any `@g.us` JID.
+
 ### Other
 
 | Command | Description |
@@ -147,7 +179,7 @@ gowa chat messages JID --since 2024-01-15T00:00:00Z --json # check replies
 
 - **`--json`** on every command → structured output on stdout
 - **Structured errors** on stderr as JSON when `--json` is active
-- **Semantic exit codes** (0=success, 2=bad input, 5=connection error, 6=rate limited, 7=session expired)
+- **Semantic exit codes** (0=success, 2=bad input, 3=not found, 4=permission error, 5=connection error, 6=rate limited, 7=session expired)
 - **`--quiet`** outputs bare values for `$(gowa ...)` subshell usage
 - **`--dry-run`** validates commands without side effects
 - **`gowa.tools.json`** — machine-readable manifest of all commands for agent discovery
@@ -195,6 +227,8 @@ timeout: 30s            # Request timeout
 | 0 | Success |
 | 1 | General error, daemon not running |
 | 2 | Bad input, usage error |
+| 3 | Not found (group does not exist) |
+| 4 | Permission error (not admin) |
 | 5 | Connection error, WhatsApp error |
 | 6 | Rate limited |
 | 7 | Session expired (re-pair required) |

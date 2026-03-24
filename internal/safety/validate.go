@@ -97,3 +97,35 @@ func ValidateRFC3339(value, flagName string) error {
 	}
 	return nil
 }
+
+// ValidateGroupJID checks that jid is a valid WhatsApp group JID (ends with @g.us).
+func ValidateGroupJID(jid string) error {
+	if !strings.HasSuffix(jid, "@g.us") {
+		return fmt.Errorf("invalid group JID %q: must end with @g.us (e.g., 120363012345678901@g.us)", jid)
+	}
+	return nil
+}
+
+// ValidateGroupName checks that name is a valid WhatsApp group name (1-25 characters).
+func ValidateGroupName(name string) error {
+	if name == "" {
+		return fmt.Errorf("group name is required")
+	}
+	if len(name) > 25 {
+		return fmt.Errorf("group name too long (%d chars): WhatsApp allows max 25 characters", len(name))
+	}
+	return nil
+}
+
+// ParseInviteCode extracts the invite code from a WhatsApp invite URL or returns the input as-is.
+func ParseInviteCode(input string) string {
+	input = strings.TrimSpace(input)
+	// Handle full URLs: https://chat.whatsapp.com/AbCdEfGhIjKl
+	if strings.Contains(input, "chat.whatsapp.com/") {
+		parts := strings.SplitAfter(input, "chat.whatsapp.com/")
+		if len(parts) > 1 {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return input
+}
