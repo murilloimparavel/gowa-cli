@@ -48,7 +48,7 @@ var daemonLogsCmd = &cobra.Command{
 
 func init() {
 	daemonStartCmd.Flags().Bool("foreground", false, "Run in foreground (for debugging)")
-	daemonStartCmd.Flags().String("idle-timeout", "30m", "Idle timeout before auto-shutdown (0 to disable)")
+	daemonStartCmd.Flags().String("idle-timeout", "0", "Idle timeout before auto-shutdown (0 to disable, e.g. 30m, 1h)")
 
 	rootCmd.AddCommand(daemonCmd)
 	daemonCmd.AddCommand(daemonStartCmd)
@@ -90,7 +90,7 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 		return daemon.RunForeground(paths, idleTimeout)
 	}
 
-	pid, err := daemon.Start(paths)
+	pid, err := daemon.Start(paths, idleTimeout)
 	if err != nil {
 		// If already running, it's not an error — just inform
 		if pid > 0 {

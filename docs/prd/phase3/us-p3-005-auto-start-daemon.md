@@ -1,6 +1,6 @@
 # US-P3-005: Auto-Start Daemon from CLI
 
-> **DEFERRED TO PHASE 3.1** — Auto-start adds complexity and edge cases (10s timeout, fallback chains, mode resolution). For v1, users run `gowa daemon start` manually. The daemon start message should clearly say: "Daemon started. It will auto-shutdown after 30min of inactivity."
+> **DEFERRED TO PHASE 3.1** — Auto-start adds complexity and edge cases (10s timeout, fallback chains, mode resolution). For v1, users run `gowa daemon start` manually. The daemon runs indefinitely by default (idle-timeout=0). Users can set `--idle-timeout 30m` to enable auto-shutdown.
 
 **As a user, I want the daemon to start automatically when I run any gowa command so that I don't need to manage it manually.**
 

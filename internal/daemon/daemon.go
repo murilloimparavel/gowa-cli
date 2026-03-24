@@ -48,7 +48,7 @@ type Daemon struct {
 }
 
 // Start spawns the daemon as a background process.
-func Start(paths *Paths) (int, error) {
+func Start(paths *Paths, idleTimeout time.Duration) (int, error) {
 	// Clean stale files
 	CleanStale(paths)
 
@@ -78,7 +78,7 @@ func Start(paths *Paths) (int, error) {
 		return 0, fmt.Errorf("getting executable path: %w", err)
 	}
 
-	cmd := exec.Command(exe, "daemon", "start", "--foreground")
+	cmd := exec.Command(exe, "daemon", "start", "--foreground", "--idle-timeout", idleTimeout.String())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -646,7 +646,12 @@ func (d *Daemon) registerHandlers() {
 			"whatsapp_connected":     d.wa.IsConnected(),
 			"connection_status":      d.connStatus.Load(),
 			"last_activity":          d.server.LastActive().Format(time.RFC3339),
-			"idle_timeout_remaining": d.server.idleTimeout - time.Since(d.server.LastActive()),
+			"idle_timeout_remaining": func() interface{} {
+				if d.server.idleTimeout == 0 {
+					return "disabled"
+				}
+				return d.server.idleTimeout - time.Since(d.server.LastActive())
+			}(),
 			"mode":                   "daemon",
 		}
 

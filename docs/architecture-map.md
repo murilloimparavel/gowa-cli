@@ -55,7 +55,7 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 |  | server.go               |   | daemon.go (event handlers)       |  |
 |  | JSON-RPC over Unix sock |   | registerEventHandlers()          |  |
 |  | Token authentication    |   |   OnMessage -> save to msgstore  |  |
-|  | Idle timeout (30m)      |   |   OnHistorySync -> bulk import   |  |
+|  | Idle timeout (disabled) |   |   OnHistorySync -> bulk import   |  |
 |  +------------+------------+   |   Connected/Disconnected/Banned  |  |
 |               |                |   LoggedOut -> shutdown           |  |
 |               v                +----------------------------------+  |
