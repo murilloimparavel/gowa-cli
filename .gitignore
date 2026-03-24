@@ -4,16 +4,21 @@ gowa-cli
 gowa.exe
 dist/
 
-# Dev artifacts (Ralph loop, PRDs, progress logs)
+# Dev artifacts (Ralph loop, PRDs, progress logs, internal research)
 .dev-archive/
+docs/prd/
+docs/whatsmeow-connection-flow.md
 
 # Coverage
 coverage.out
 *.coverprofile
 
-# IDE
+# IDE & AI IDE configs (outdated, reference deprecated REST API)
 .idea/
 .vscode/
+.codex/
+.cursor/
+.gemini/
 *.swp
 *.swo
 *~
