@@ -13,6 +13,7 @@ type GroupSummary struct {
 	JID              string `json:"jid"`
 	Name             string `json:"name"`
 	ParticipantCount int    `json:"participant_count"`
+	LastActivity     string `json:"last_activity,omitempty"` // RFC3339, populated by caller via msgstore
 }
 
 // GroupDetail is a full representation of a WhatsApp group with metadata.

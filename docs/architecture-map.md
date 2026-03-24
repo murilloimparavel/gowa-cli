@@ -61,7 +61,7 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 |               v                +----------------------------------+  |
 |  +-------------------------+                                         |
 |  | registerHandlers()      |   +----------------------------------+  |
-|  | 23 RPC methods          |   | whatsapp/client.go               |  |
+|  | 22 RPC methods          |   | whatsapp/client.go               |  |
 |  | daemon.*, chat.*,       |   | WaClient (whatsmeow wrapper)     |  |
 |  | contact.*, send.*,      |   | Connect, SendText/Image/File     |  |
 |  | device.*, safety.*,     |   | GroupManager interface            |  |
@@ -173,7 +173,7 @@ gowa daemon start
     +-- NewServer(gowa.sock) + token auth
     +-- NewCircuitBreaker(5 failures, 30min, 30min)
     +-- AutoReconnectHook -> cb.Allow()
-    +-- Register 17 RPC handlers
+    +-- Register 22 RPC handlers
     +-- Register event handlers (Message, HistorySync, Connected, etc.)
     +-- wa.Connect()
     |

@@ -855,7 +855,26 @@ func (d *Daemon) registerHandlers() {
 	d.server.Register("group.list", func(params json.RawMessage) (interface{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		return d.wa.GetJoinedGroups(ctx)
+		groups, err := d.wa.GetJoinedGroups(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		// Enrich with last_activity from msgstore
+		chats, _ := d.store.GetChats(0)
+		chatMap := make(map[string]int64, len(chats))
+		for _, c := range chats {
+			if c.IsGroup && c.LastMsgTimestamp > 0 {
+				chatMap[c.JID] = c.LastMsgTimestamp
+			}
+		}
+		for i := range groups {
+			if ts, ok := chatMap[groups[i].JID]; ok {
+				groups[i].LastActivity = time.Unix(ts, 0).UTC().Format(time.RFC3339)
+			}
+		}
+
+		return groups, nil
 	})
 
 	d.server.Register("group.info", func(params json.RawMessage) (interface{}, error) {
@@ -884,10 +903,6 @@ func (d *Daemon) registerHandlers() {
 		if p.Name == "" {
 			return nil, fmt.Errorf("'name' is required")
 		}
-		if len(p.Participants) == 0 {
-			return nil, fmt.Errorf("'participants' is required")
-		}
-
 		if err := safety.CheckAndRecordGroupOp(statePath, "group_create"); err != nil {
 			return nil, err
 		}
@@ -958,6 +973,21 @@ func (d *Daemon) registerHandlers() {
 			return nil, err
 		}
 		return map[string]string{"jid": jid}, nil
+	})
+
+	d.server.Register("group.infoFromLink", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.Code == "" {
+			return nil, fmt.Errorf("'code' is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.wa.GetGroupInfoFromLink(ctx, p.Code)
 	})
 
 }

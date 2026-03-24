@@ -78,6 +78,7 @@ var groupListCmd = &cobra.Command{
 			{Name: "JID", Field: "jid"},
 			{Name: "NAME", Field: "name"},
 			{Name: "MEMBERS", Field: "participant_count"},
+			{Name: "LAST_ACTIVITY", Field: "last_activity"},
 		})
 	},
 }
@@ -318,6 +319,18 @@ var groupJoinCmd = &cobra.Command{
 		}
 
 		if dryRun {
+			// Preview group info from invite link without joining
+			resp, err := runCtx.DaemonClient.Call("group.infoFromLink", map[string]string{"code": code})
+			if err == nil && resp.Error == nil {
+				data, _ := json.Marshal(resp.Result)
+				var preview map[string]interface{}
+				if json.Unmarshal(data, &preview) == nil {
+					preview["dry_run"] = true
+					preview["would_join"] = true
+					return runCtx.Formatter.FormatSingle(preview)
+				}
+			}
+			// Fallback if preview fails (e.g., daemon not running)
 			return runCtx.Formatter.FormatSingle(map[string]interface{}{
 				"dry_run":     true,
 				"command":     "group join",
