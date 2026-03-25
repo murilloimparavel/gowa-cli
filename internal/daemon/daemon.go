@@ -676,7 +676,9 @@ func (d *Daemon) registerHandlers() {
 		var p struct {
 			Limit int `json:"limit"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		return d.store.GetChats(p.Limit)
 	})
 
@@ -689,7 +691,9 @@ func (d *Daemon) registerHandlers() {
 			Until  string `json:"until"`
 			Search string `json:"search"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		if p.JID == "" {
 			return nil, fmt.Errorf("jid is required")
 		}
@@ -726,7 +730,9 @@ func (d *Daemon) registerHandlers() {
 		var p struct {
 			JID string `json:"jid"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		if p.JID == "" {
 			return nil, fmt.Errorf("jid is required")
 		}
@@ -738,7 +744,9 @@ func (d *Daemon) registerHandlers() {
 			Query string `json:"query"`
 			Limit int    `json:"limit"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		if p.Query == "" {
 			return nil, fmt.Errorf("query is required")
 		}
@@ -750,7 +758,9 @@ func (d *Daemon) registerHandlers() {
 		var p struct {
 			Limit int `json:"limit"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		return d.store.GetContacts(p.Limit)
 	})
 
@@ -759,7 +769,9 @@ func (d *Daemon) registerHandlers() {
 			Query string `json:"query"`
 			Limit int    `json:"limit"`
 		}
-		json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
 		if p.Query == "" {
 			return nil, fmt.Errorf("query is required")
 		}

@@ -265,7 +265,14 @@ func recoverPanic(label string) {
 }
 
 func writeResponse(conn net.Conn, resp RPCResponse) {
-	data, _ := json.Marshal(resp)
+	data, err := json.Marshal(resp)
+	if err != nil {
+		slog.Error("failed to marshal RPC response", "error", err)
+		// Send a minimal error response as fallback
+		data = []byte(`{"jsonrpc":"2.0","error":{"code":-32603,"message":"internal marshal error"},"id":0}`)
+	}
 	data = append(data, '\n')
-	conn.Write(data)
+	if _, err := conn.Write(data); err != nil {
+		slog.Error("failed to write RPC response", "error", err)
+	}
 }
