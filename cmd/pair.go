@@ -87,7 +87,13 @@ func runPair(cmd *cobra.Command, args []string) error {
 	}
 	waClient, err := whatsapp.NewWaClient(sessionDB, waLog.Stdout("GOWA", logLevel, true))
 	if err != nil {
-		return err
+		return &clierr.CLIError{
+			Type:     "general",
+			Code:     1,
+			Message:  fmt.Sprintf("Failed to create WhatsApp client: %s", err),
+			Recovery: "Check session DB permissions at ~/.config/gowa/session.db",
+			Original: err,
+		}
 	}
 	defer waClient.Close()
 
@@ -113,7 +119,13 @@ func runPair(cmd *cobra.Command, args []string) error {
 		// Re-create client after logout
 		waClient, err = whatsapp.NewWaClient(sessionDB, waLog.Stdout("GOWA", logLevel, true))
 		if err != nil {
-			return err
+			return &clierr.CLIError{
+				Type:     "general",
+				Code:     1,
+				Message:  fmt.Sprintf("Failed to re-create WhatsApp client after logout: %s", err),
+				Recovery: "Try again with 'gowa pair --force'",
+				Original: err,
+			}
 		}
 		defer waClient.Close()
 	}
@@ -246,12 +258,24 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 	case <-qrChan:
 		// First QR event received, now we can pair via phone
 	case <-ctx.Done():
-		return ctx.Err()
+		return &clierr.CLIError{
+			Type:     "general",
+			Code:     1,
+			Message:  "Pairing cancelled",
+			Recovery: "Try again with 'gowa pair --phone " + phone + "'",
+			Original: ctx.Err(),
+		}
 	}
 
 	code, err := waClient.PairPhone(ctx, phone)
 	if err != nil {
-		return err
+		return &clierr.CLIError{
+			Type:     "whatsapp_error",
+			Code:     5,
+			Message:  fmt.Sprintf("Phone pairing failed: %s", err),
+			Recovery: "Check the phone number format and try again",
+			Original: err,
+		}
 	}
 
 	if jsonMode {

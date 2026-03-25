@@ -172,7 +172,13 @@ preview without actually sending. Supports batch sending with --to-file.`,
 			if runCtx.Config == nil {
 				cfg, err := config.New()
 				if err != nil {
-					return fmt.Errorf("loading config: %w", err)
+					return &clierr.CLIError{
+					Type:     "general",
+					Code:     1,
+					Message:  fmt.Sprintf("Failed to load config: %s", err),
+					Recovery: "Check config file at ~/.config/gowa/config.yaml",
+					Original: err,
+				}
 				}
 				runCtx.Config = cfg
 			}
