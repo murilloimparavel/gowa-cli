@@ -167,8 +167,8 @@ func (s *Server) LastActive() time.Time {
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 
-	// Set deadline for read (5 seconds)
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	// Set read deadline for request parsing (5 seconds)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB max
@@ -198,6 +198,9 @@ func (s *Server) handleConn(conn net.Conn) {
 
 	// Reset idle timer
 	s.lastActive.Store(time.Now())
+
+	// Set full deadline for handler execution + response write (90 seconds)
+	conn.SetDeadline(time.Now().Add(90 * time.Second))
 
 	// Find handler
 	s.mu.RLock()
