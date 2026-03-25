@@ -44,16 +44,17 @@ type Handler func(params json.RawMessage) (interface{}, error)
 
 // Server is a Unix socket JSON-RPC server.
 type Server struct {
-	sockPath    string
-	token       string
-	listener    net.Listener
-	handlers    map[string]Handler
-	mu          sync.RWMutex
-	wg          sync.WaitGroup // tracks in-flight RPC handlers
-	lastActive  atomic.Value   // time.Time
-	idleTimeout time.Duration
-	ctx         context.Context
-	cancel      context.CancelFunc
+	sockPath     string
+	token        string
+	listener     net.Listener
+	handlers     map[string]Handler
+	mu           sync.RWMutex
+	wg           sync.WaitGroup // tracks in-flight RPC handlers
+	lastActive   atomic.Value   // time.Time
+	idleTimeout  time.Duration
+	ctx          context.Context
+	cancel       context.CancelFunc
+	shutdownOnce sync.Once
 }
 
 // NewServer creates a new daemon RPC server.
@@ -139,24 +140,27 @@ func (s *Server) Serve() error {
 
 // Shutdown gracefully stops the server.
 // Stops accepting new connections, waits up to 5 seconds for in-flight handlers to complete.
+// Safe to call multiple times — subsequent calls are no-ops.
 func (s *Server) Shutdown() {
-	s.cancel()
-	s.listener.Close()
+	s.shutdownOnce.Do(func() {
+		s.cancel()
+		s.listener.Close()
 
-	// Wait for in-flight handlers with timeout
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		slog.Info("all RPC handlers drained")
-	case <-time.After(5 * time.Second):
-		slog.Warn("timed out waiting for RPC handlers to drain")
-	}
+		// Wait for in-flight handlers with timeout
+		done := make(chan struct{})
+		go func() {
+			s.wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			slog.Info("all RPC handlers drained")
+		case <-time.After(5 * time.Second):
+			slog.Warn("timed out waiting for RPC handlers to drain")
+		}
 
-	os.Remove(s.sockPath)
+		os.Remove(s.sockPath)
+	})
 }
 
 // LastActive returns the time of the last RPC activity.
