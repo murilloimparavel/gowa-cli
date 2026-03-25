@@ -171,7 +171,7 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	slog.Info("daemon starting", "pid", os.Getpid())
 
 	// Initialize WhatsApp client
-	wa, err := whatsapp.NewWaClient(paths.SessionDB, waLog.Stdout("GOWA", "INFO", false))
+	wa, err := whatsapp.NewWaClient(context.Background(), paths.SessionDB, waLog.Stdout("GOWA", "INFO", false))
 	if err != nil {
 		return fmt.Errorf("creating WhatsApp client: %w", err)
 	}

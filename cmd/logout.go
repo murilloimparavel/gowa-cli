@@ -82,7 +82,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 
 	// Step 2: Open WaClient and send WhatsApp logout (unlink IQ)
 	logLevel := "ERROR"
-	waClient, waErr := whatsapp.NewWaClient(paths.SessionDB, waLog.Stdout("GOWA", logLevel, true))
+	waClient, waErr := whatsapp.NewWaClient(cmd.Context(), paths.SessionDB, waLog.Stdout("GOWA", logLevel, true))
 	if waErr != nil {
 		steps = append(steps, map[string]interface{}{
 			"step": "whatsapp_logout", "status": "skipped", "detail": "no session found",

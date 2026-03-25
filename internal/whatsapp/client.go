@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
@@ -69,7 +70,8 @@ func initDeviceProps() {
 
 // NewWaClient creates a new WhatsApp client backed by SQLite session storage.
 // dbPath is the path to the session database file (e.g., ~/.config/gowa/session.db).
-func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
+// ctx is used for database operations during initialization.
+func NewWaClient(ctx context.Context, dbPath string, log waLog.Logger) (*WaClient, error) {
 	if log == nil {
 		log = waLog.Noop
 	}
@@ -81,13 +83,14 @@ func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
 	}
 
 	connStr := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)", dbPath)
-	container, err := sqlstore.New(context.Background(), "sqlite", connStr, log.Sub("SQLStore"))
+	container, err := sqlstore.New(ctx, "sqlite", connStr, log.Sub("SQLStore"))
 	if err != nil {
 		return nil, wrapError("opening session database", err)
 	}
 
-	deviceStore, err := container.GetFirstDevice(context.Background())
+	deviceStore, err := container.GetFirstDevice(ctx)
 	if err != nil {
+		container.Close() // L-13: prevent SQLite leak on partial init failure
 		return nil, wrapError("getting device store", err)
 	}
 
@@ -171,12 +174,18 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 
 	// If replying to a message, use ExtendedTextMessage with ContextInfo
 	if replyTo != "" {
+		ctxInfo := &waE2E.ContextInfo{
+			StanzaID: proto.String(replyTo),
+		}
+		// L-9: For group messages, Participant is required in ContextInfo
+		if jid.Server == types.GroupServer {
+			ownJID := w.client.Store.ID.String()
+			ctxInfo.Participant = proto.String(ownJID)
+		}
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-				Text: proto.String(message),
-				ContextInfo: &waE2E.ContextInfo{
-					StanzaID: proto.String(replyTo),
-				},
+				Text:        proto.String(message),
+				ContextInfo: ctxInfo,
 			},
 		}
 	}
@@ -404,8 +413,16 @@ func (w *WaClient) UnderlyingClient() *whatsmeow.Client {
 }
 
 // detectMIME returns the MIME type for a file, using extension first, then content sniffing.
+// L-10: Explicit handling for .webp and .opus which net/http may misdetect.
 func detectMIME(filePath string, data []byte) string {
-	ext := filepath.Ext(filePath)
+	ext := strings.ToLower(filepath.Ext(filePath))
+	// Handle extensions that net/http and mime package may not detect correctly
+	switch ext {
+	case ".webp":
+		return "image/webp"
+	case ".opus":
+		return "audio/ogg"
+	}
 	if ext != "" {
 		if mimeType := mime.TypeByExtension(ext); mimeType != "" {
 			return mimeType

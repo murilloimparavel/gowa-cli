@@ -85,7 +85,7 @@ func runPair(cmd *cobra.Command, args []string) error {
 	} else {
 		logLevel = "WARN"
 	}
-	waClient, err := whatsapp.NewWaClient(sessionDB, waLog.Stdout("GOWA", logLevel, true))
+	waClient, err := whatsapp.NewWaClient(cmd.Context(), sessionDB, waLog.Stdout("GOWA", logLevel, true))
 	if err != nil {
 		return &clierr.CLIError{
 			Type:     "general",
@@ -117,7 +117,9 @@ func runPair(cmd *cobra.Command, args []string) error {
 		waClient.Close()
 
 		// Re-create client after logout
-		waClient, err = whatsapp.NewWaClient(sessionDB, waLog.Stdout("GOWA", logLevel, true))
+		// L-14: No additional defer needed — the original defer waClient.Close()
+		// operates on the reassigned waClient variable (closure semantics).
+		waClient, err = whatsapp.NewWaClient(cmd.Context(), sessionDB, waLog.Stdout("GOWA", logLevel, true))
 		if err != nil {
 			return &clierr.CLIError{
 				Type:     "general",
@@ -127,7 +129,6 @@ func runPair(cmd *cobra.Command, args []string) error {
 				Original: err,
 			}
 		}
-		defer waClient.Close()
 	}
 
 	if phone != "" {
