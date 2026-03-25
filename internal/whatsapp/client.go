@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 
@@ -51,6 +52,7 @@ type WaClient struct {
 	container *sqlstore.Container
 	log       waLog.Logger
 	sessionDB string
+	sendMu    sync.Mutex // protects send operations from concurrent interleaving
 }
 
 // NewWaClient creates a new WhatsApp client backed by SQLite session storage.
@@ -144,6 +146,9 @@ func (w *WaClient) NeedsPairing() bool {
 
 // SendText sends a text message to the given recipient.
 func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
 	jid, err := parseJID(to)
 	if err != nil {
 		return SendResult{}, err
@@ -200,6 +205,9 @@ func checkFileSize(path string, maxBytes int64, fileType string) error {
 
 // SendImage sends an image with optional caption to the given recipient.
 func (w *WaClient) SendImage(ctx context.Context, to, filePath, caption string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
 	jid, err := parseJID(to)
 	if err != nil {
 		return SendResult{}, err
@@ -248,6 +256,9 @@ func (w *WaClient) SendImage(ctx context.Context, to, filePath, caption string) 
 
 // SendFile sends a document to the given recipient.
 func (w *WaClient) SendFile(ctx context.Context, to, filePath string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
 	jid, err := parseJID(to)
 	if err != nil {
 		return SendResult{}, err
