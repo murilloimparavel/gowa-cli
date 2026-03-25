@@ -71,7 +71,7 @@ var chatMessagesCmd = &cobra.Command{
 	Use:   "messages <jid>",
 	Short: "Get messages from a chat",
 	Example: `  gowa chat messages 5511999999999
-  gowa chat messages 5511999999999 --limit 50 --since 2024-01-01
+  gowa chat messages 5511999999999 --limit 50 --since 2024-01-15T00:00:00Z
   gowa chat messages GROUP_JID --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

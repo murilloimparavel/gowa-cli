@@ -55,6 +55,18 @@ type WaClient struct {
 	sendMu    sync.Mutex // protects send operations from concurrent interleaving
 }
 
+var devicePropsOnce sync.Once
+
+// initDeviceProps sets the global store.DeviceProps exactly once,
+// avoiding race conditions when multiple WaClient instances are
+// created concurrently (e.g., in parallel tests).
+func initDeviceProps() {
+	devicePropsOnce.Do(func() {
+		store.DeviceProps.Os = proto.String("GOWA CLI")
+		store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
+	})
+}
+
 // NewWaClient creates a new WhatsApp client backed by SQLite session storage.
 // dbPath is the path to the session database file (e.g., ~/.config/gowa/session.db).
 func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
@@ -80,8 +92,7 @@ func NewWaClient(dbPath string, log waLog.Logger) (*WaClient, error) {
 	}
 
 	// Set device identity — appears in WhatsApp "Linked Devices" list
-	store.DeviceProps.Os = proto.String("GOWA CLI")
-	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
+	initDeviceProps()
 
 	client := whatsmeow.NewClient(deviceStore, log.Sub("Client"))
 	client.EnableAutoReconnect = true // whatsmeow handles reconnect with exponential backoff

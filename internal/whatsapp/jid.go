@@ -34,7 +34,7 @@ func parseJID(input string) (types.JID, error) {
 				Type:     "usage_error",
 				Code:     2,
 				Message:  fmt.Sprintf("Invalid JID: %s", input),
-				Recovery: "Use format: 5511999999999@s.whatsapp.net or group-id@g.us",
+				Recovery: "Use format: 5511999999999@s.whatsapp.net, group-id@g.us, or newsletter-id@newsletter",
 				Original: err,
 			}
 		}
