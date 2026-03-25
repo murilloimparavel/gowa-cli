@@ -1,5 +1,5 @@
--- GOWA CLI Message Store Schema
--- Applied via go:embed on first open. Uses PRAGMA user_version for migration tracking.
+-- GOWA CLI Message Store Schema — Base Tables
+-- Version 1
 
 -- Chats table (must be created before messages due to FK)
 CREATE TABLE IF NOT EXISTS chats (
@@ -47,23 +47,3 @@ CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(chat_jid, is_read) WH
 CREATE INDEX IF NOT EXISTS idx_chats_unread ON chats(unread_count) WHERE unread_count > 0;
 CREATE INDEX IF NOT EXISTS idx_chats_last_msg ON chats(last_msg_timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_contacts_phone ON contacts(phone);
-
--- FTS5 for full-text search (optional — may fail if SQLite lacks FTS5)
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    text,
-    content=messages,
-    content_rowid=rowid
-);
-
-CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
-END;
-
-CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
-END;
-
-CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
-    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
-END;

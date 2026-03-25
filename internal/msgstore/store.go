@@ -7,13 +7,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	_ "modernc.org/sqlite"
 )
 
-//go:embed schema.sql
-var schemaSQL string
+//go:embed schema_base.sql
+var schemaBaseSQL string
+
+//go:embed schema_fts.sql
+var schemaFTSSQL string
+
+const currentSchemaVersion = 1
 
 // MsgStore provides local SQLite storage for messages, chats, and contacts.
 type MsgStore struct {
@@ -73,24 +77,36 @@ func NewMsgStore(dbPath string) (*MsgStore, error) {
 	return store, nil
 }
 
-// migrate applies the embedded schema. FTS5 creation may fail gracefully.
+// migrate applies schema migrations using PRAGMA user_version for tracking.
+// FTS5 creation may fail gracefully on builds without FTS5 support.
 func (s *MsgStore) migrate() error {
-	// Split schema into base tables and FTS statements
-	// FTS5 may not be available in all SQLite builds
-	parts := strings.SplitN(schemaSQL, "-- FTS5", 2)
-
-	// Apply base schema (tables + indexes)
-	if _, err := s.db.Exec(parts[0]); err != nil {
-		return fmt.Errorf("applying base schema: %w", err)
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("reading schema version: %w", err)
 	}
 
-	// Try FTS5 (optional)
-	if len(parts) > 1 {
-		ftsSQL := "-- FTS5" + parts[1]
-		if _, err := s.db.Exec(ftsSQL); err != nil {
+	if version < 1 {
+		// Apply base schema (tables + indexes)
+		if _, err := s.db.Exec(schemaBaseSQL); err != nil {
+			return fmt.Errorf("applying base schema: %w", err)
+		}
+
+		// Try FTS5 (optional — may fail if SQLite lacks FTS5)
+		if _, err := s.db.Exec(schemaFTSSQL); err != nil {
 			slog.Info("FTS5 not available, using LIKE fallback", "error", err)
 			s.hasFTS = false
 		} else {
+			s.hasFTS = true
+		}
+
+		if _, err := s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
+			return fmt.Errorf("updating schema version: %w", err)
+		}
+	} else {
+		// Already migrated — check if FTS is available
+		var ftsExists int
+		err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='messages_fts'").Scan(&ftsExists)
+		if err == nil && ftsExists > 0 {
 			s.hasFTS = true
 		}
 	}
