@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
@@ -56,8 +57,44 @@ func (m *DaemonMessenger) logAudit(operation, recipient, result string, sendErr 
 	}
 }
 
+// isTransientError checks if an error is transient (network/connection) and worth retrying.
+func isTransientError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connecting to daemon") ||
+		strings.Contains(msg, "sending request") ||
+		strings.Contains(msg, "reading response") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "broken pipe")
+}
+
+// callWithRetry retries transient RPC errors with exponential backoff (max 3 attempts).
+func (m *DaemonMessenger) callWithRetry(ctx context.Context, method string, params interface{}) (*daemon.RPCResponse, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		resp, err := m.client.Call(method, params)
+		if err == nil {
+			return resp, nil
+		}
+		if !isTransientError(err) {
+			return nil, err
+		}
+		lastErr = err
+		delay := time.Duration(1<<uint(attempt)) * time.Second // 1s, 2s, 4s
+		slog.Warn("transient RPC error, retrying", "method", method, "attempt", attempt+1, "delay", delay, "error", err)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return nil, lastErr
+}
+
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
-	resp, err := m.client.Call("send.text", map[string]string{
+	resp, err := m.callWithRetry(ctx, "send.text", map[string]string{
 		"to":       to,
 		"message":  message,
 		"reply_to": replyTo,
@@ -82,7 +119,7 @@ func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo str
 }
 
 func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error) {
-	resp, err := m.client.Call("send.image", map[string]string{
+	resp, err := m.callWithRetry(ctx, "send.image", map[string]string{
 		"to":      to,
 		"file":    filePath,
 		"caption": caption,
@@ -107,7 +144,7 @@ func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption s
 }
 
 func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*SendResult, error) {
-	resp, err := m.client.Call("send.file", map[string]string{
+	resp, err := m.callWithRetry(ctx, "send.file", map[string]string{
 		"to":   to,
 		"file": filePath,
 	})
