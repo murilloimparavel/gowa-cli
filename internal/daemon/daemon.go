@@ -794,6 +794,9 @@ func (d *Daemon) registerHandlers() {
 		if p.To == "" || p.Message == "" {
 			return nil, fmt.Errorf("'to' and 'message' are required")
 		}
+		if err := safety.ValidatePhone(p.To); err != nil {
+			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
 
 		// Rate limit check (authoritative — daemon is the gate)
 		if err := safety.CheckAndRecordSend(statePath); err != nil {
@@ -824,6 +827,12 @@ func (d *Daemon) registerHandlers() {
 		if p.To == "" || p.File == "" {
 			return nil, fmt.Errorf("'to' and 'file' are required")
 		}
+		if err := safety.ValidatePhone(p.To); err != nil {
+			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
+		if err := safety.ValidateFilePath(p.File); err != nil {
+			return nil, fmt.Errorf("invalid file path: %w", err)
+		}
 
 		if err := safety.CheckAndRecordSend(statePath); err != nil {
 			return nil, err
@@ -844,6 +853,12 @@ func (d *Daemon) registerHandlers() {
 		}
 		if p.To == "" || p.File == "" {
 			return nil, fmt.Errorf("'to' and 'file' are required")
+		}
+		if err := safety.ValidatePhone(p.To); err != nil {
+			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
+		if err := safety.ValidateFilePath(p.File); err != nil {
+			return nil, fmt.Errorf("invalid file path: %w", err)
 		}
 
 		if err := safety.CheckAndRecordSend(statePath); err != nil {
