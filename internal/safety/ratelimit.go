@@ -169,9 +169,21 @@ func CheckAndRecordSend(statePath string) error {
 	}
 
 	tmpFile := statePath + ".tmp"
-	if err := os.WriteFile(tmpFile, out, 0600); err != nil {
+	f, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	if _, err := f.Write(out); err != nil {
+		f.Close()
+		os.Remove(tmpFile)
 		return fmt.Errorf("writing temp file: %w", err)
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmpFile)
+		return fmt.Errorf("syncing temp file: %w", err)
+	}
+	f.Close()
 
 	if err := os.Rename(tmpFile, statePath); err != nil {
 		os.Remove(tmpFile) // best-effort cleanup
@@ -273,9 +285,21 @@ func CheckAndRecordGroupOp(statePath string, opType string) error {
 	}
 
 	tmpFile := statePath + ".tmp"
-	if err := os.WriteFile(tmpFile, out, 0600); err != nil {
+	f2, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	if _, err := f2.Write(out); err != nil {
+		f2.Close()
+		os.Remove(tmpFile)
 		return fmt.Errorf("writing temp file: %w", err)
 	}
+	if err := f2.Sync(); err != nil {
+		f2.Close()
+		os.Remove(tmpFile)
+		return fmt.Errorf("syncing temp file: %w", err)
+	}
+	f2.Close()
 
 	if err := os.Rename(tmpFile, statePath); err != nil {
 		os.Remove(tmpFile) // best-effort cleanup

@@ -21,6 +21,11 @@ const (
 // After consecutive failures within a window, it "opens" and blocks further attempts
 // for a cooldown period. This prevents WhatsApp from interpreting reconnection
 // attempts as abusive behavior.
+//
+// NOTE: CircuitBreaker is intentionally in-memory only. All state (failure count,
+// circuit state, timestamps) resets when the process restarts. This is by design:
+// a fresh process should be allowed to attempt connections without carrying over
+// stale failure state from a previous run.
 type CircuitBreaker struct {
 	mu              sync.Mutex
 	state           CircuitState

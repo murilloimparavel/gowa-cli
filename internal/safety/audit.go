@@ -54,7 +54,8 @@ func LogSendOperationTo(auditPath string, entry AuditEntry) error {
 
 	// Check file size for rotation.
 	if info, err := os.Stat(auditPath); err == nil && info.Size() > maxAuditSize {
-		// Simple rotation: rename current to .1 (overwrites old .1).
+		// Rotate: preserve .1 as .2 before overwriting.
+		_ = os.Rename(auditPath+".1", auditPath+".2")
 		_ = os.Rename(auditPath, auditPath+".1")
 	}
 

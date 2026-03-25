@@ -180,19 +180,27 @@ func TestValidateGroupName_Invalid(t *testing.T) {
 
 func TestParseInviteCode_FullURL(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		want  string
+		name    string
+		input   string
+		want    string
+		wantErr bool
 	}{
-		{"https URL", "https://chat.whatsapp.com/AbCdEfGhIjKl", "AbCdEfGhIjKl"},
-		{"http URL", "http://chat.whatsapp.com/XyZ123", "XyZ123"},
-		{"code only", "AbCdEfGhIjKl", "AbCdEfGhIjKl"},
-		{"URL with trailing spaces", "https://chat.whatsapp.com/AbCdEfGhIjKl  ", "AbCdEfGhIjKl"},
-		{"code with spaces", "  AbCdEfGhIjKl  ", "AbCdEfGhIjKl"},
+		{"https URL", "https://chat.whatsapp.com/AbCdEfGhIjKl", "AbCdEfGhIjKl", false},
+		{"http URL", "http://chat.whatsapp.com/XyZ1234567890", "XyZ1234567890", false},
+		{"code only", "AbCdEfGhIjKl", "AbCdEfGhIjKl", false},
+		{"URL with trailing spaces", "https://chat.whatsapp.com/AbCdEfGhIjKl  ", "AbCdEfGhIjKl", false},
+		{"code with spaces", "  AbCdEfGhIjKl  ", "AbCdEfGhIjKl", false},
+		{"too short code", "abc", "", true},
+		{"invalid chars", "abc!@#$%^&*()", "", true},
+		{"empty string", "", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ParseInviteCode(tt.input)
+			got, err := ParseInviteCode(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ParseInviteCode(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+				return
+			}
 			if got != tt.want {
 				t.Errorf("ParseInviteCode(%q) = %q, want %q", tt.input, got, tt.want)
 			}

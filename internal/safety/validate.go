@@ -121,15 +121,22 @@ func ValidateGroupName(name string) error {
 	return nil
 }
 
+// inviteCodeRegex validates WhatsApp invite codes: alphanumeric, 10-30 characters.
+var inviteCodeRegex = regexp.MustCompile(`^[A-Za-z0-9]{10,30}$`)
+
 // ParseInviteCode extracts the invite code from a WhatsApp invite URL or returns the input as-is.
-func ParseInviteCode(input string) string {
+// Returns the code and an error if the extracted code does not match the expected alphanumeric format.
+func ParseInviteCode(input string) (string, error) {
 	input = strings.TrimSpace(input)
 	// Handle full URLs: https://chat.whatsapp.com/AbCdEfGhIjKl
 	if strings.Contains(input, "chat.whatsapp.com/") {
 		parts := strings.SplitAfter(input, "chat.whatsapp.com/")
 		if len(parts) > 1 {
-			return strings.TrimSpace(parts[1])
+			input = strings.TrimSpace(parts[1])
 		}
 	}
-	return input
+	if !inviteCodeRegex.MatchString(input) {
+		return "", fmt.Errorf("invalid invite code %q: expected 10-30 alphanumeric characters", input)
+	}
+	return input, nil
 }

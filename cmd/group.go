@@ -306,17 +306,16 @@ var groupJoinCmd = &cobra.Command{
 		}
 
 		input := args[0]
-		code := safety.ParseInviteCode(input)
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-
-		if code == "" {
+		code, err := safety.ParseInviteCode(input)
+		if err != nil {
 			return &clierr.CLIError{
 				Type:     "usage_error",
 				Code:     2,
-				Message:  "Invalid invite link or code",
-				Recovery: "Provide a WhatsApp invite URL (https://chat.whatsapp.com/...) or invite code",
+				Message:  fmt.Sprintf("Invalid invite link or code: %v", err),
+				Recovery: "Provide a WhatsApp invite URL (https://chat.whatsapp.com/...) or a 10-30 character alphanumeric invite code",
 			}
 		}
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 		if dryRun {
 			// Preview group info from invite link without joining

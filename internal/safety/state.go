@@ -131,14 +131,16 @@ func (s *State) CleanExpiredEntries() {
 }
 
 // cleanTimestamps filters a slice of RFC3339 timestamps, keeping only those
-// at or after the cutoff. Unparseable entries are preserved to avoid silent
-// data loss.
+// at or after the cutoff. Unparseable entries are discarded to prevent
+// unbounded accumulation of malformed data.
 func cleanTimestamps(timestamps []string, cutoff time.Time) []string {
 	kept := make([]string, 0, len(timestamps))
 	for _, ts := range timestamps {
 		t, err := time.Parse(time.RFC3339, ts)
 		if err != nil {
-			kept = append(kept, ts)
+			slog.Warn("discarding unparseable timestamp during cleanup",
+				"value", ts,
+			)
 			continue
 		}
 		if !t.Before(cutoff) {
