@@ -98,10 +98,14 @@ func ValidateRFC3339(value, flagName string) error {
 	return nil
 }
 
-// ValidateGroupJID checks that jid is a valid WhatsApp group JID (ends with @g.us).
+// groupJIDPattern validates the format: digits-digits@g.us or digits@g.us
+var groupJIDPattern = regexp.MustCompile(`^[\d]+-?\d+@g\.us$`)
+
+// ValidateGroupJID checks that jid is a valid WhatsApp group JID.
+// Format: digits-timestamp@g.us (e.g., 120363012345678901@g.us)
 func ValidateGroupJID(jid string) error {
-	if !strings.HasSuffix(jid, "@g.us") {
-		return fmt.Errorf("invalid group JID %q: must end with @g.us (e.g., 120363012345678901@g.us)", jid)
+	if !groupJIDPattern.MatchString(jid) {
+		return fmt.Errorf("invalid group JID %q: must match format digits-timestamp@g.us (e.g., 120363012345678901@g.us)", jid)
 	}
 	return nil
 }
