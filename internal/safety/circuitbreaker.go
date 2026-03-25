@@ -134,8 +134,13 @@ func ExponentialBackoff(attempt int, maxBackoff time.Duration) time.Duration {
 		maxBackoff = 5 * time.Minute
 	}
 
-	// Base backoff: 2^attempt seconds, starting at 2s
+	// Base backoff: 2^attempt seconds, starting at 2s.
+	// Guard against overflow: math.Pow(2, float64(attempt+1)) can exceed
+	// float64 precision or Duration range for large attempt values.
 	base := math.Pow(2, float64(attempt+1))
+	if base > maxBackoff.Seconds() {
+		return maxBackoff
+	}
 	backoff := time.Duration(base) * time.Second
 
 	if backoff > maxBackoff {

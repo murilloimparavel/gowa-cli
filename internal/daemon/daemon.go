@@ -213,7 +213,10 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	}
 	d.connStatus.Store(ConnStatusReconnecting)
 
-	// Configure AutoReconnectHook: block reconnection when CB is open
+	// Best practice: integrate CircuitBreaker with whatsmeow's AutoReconnectHook.
+	// When the CB is open (too many consecutive failures), the hook returns false
+	// and whatsmeow skips the reconnection attempt. This prevents aggressive
+	// reconnection loops that WhatsApp could interpret as abusive behavior.
 	wa.UnderlyingClient().AutoReconnectHook = func(err error) bool {
 		return cb.Allow() == nil
 	}
@@ -264,7 +267,10 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		slog.Info("permanent disconnect, shutting down", "status", connStatus)
 	}
 
-	// Graceful shutdown with 10s hard deadline
+	// Graceful shutdown with 10s hard deadline.
+	// Design decision: 10 seconds is enough for WhatsApp disconnect + SQLite WAL
+	// flush + socket cleanup. If anything hangs beyond that, force-exit to avoid
+	// leaving an orphaned daemon that blocks future starts.
 	shutdownDone := make(chan struct{})
 	time.AfterFunc(10*time.Second, func() {
 		select {

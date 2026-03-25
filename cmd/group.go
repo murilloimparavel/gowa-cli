@@ -68,9 +68,9 @@ var groupListCmd = &cobra.Command{
 			groups = filtered
 		}
 
-		// Apply limit for table/quiet output only; --json returns all
-		jsonFlag, _ := cmd.Flags().GetBool("json")
-		if !jsonFlag && limit > 0 && len(groups) > limit {
+		// Apply limit consistently for both JSON and table output so that
+		// --limit behaves the same regardless of output format.
+		if limit > 0 && len(groups) > limit {
 			groups = groups[:limit]
 		}
 

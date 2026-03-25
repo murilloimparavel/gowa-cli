@@ -57,6 +57,9 @@ func checkLimits(timestamps []string, now time.Time, limits RateLimits) *rateLim
 	windows := []window{
 		{time.Minute, limits.PerMinute, "minute"},
 		{time.Hour, limits.PerHour, "hour"},
+		// Design decision: "day" uses a rolling 24h window (not calendar day).
+		// This avoids edge cases around midnight where a burst right before and
+		// after 00:00 could bypass a calendar-day limit.
 		{24 * time.Hour, limits.PerDay, "day"},
 	}
 

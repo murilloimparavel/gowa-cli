@@ -21,7 +21,9 @@ var versionCmd = &cobra.Command{
 
 		f := runCtx.Formatter
 		if f == nil {
-			// version command skips PersistentPreRunE, so create a formatter
+			// Defense-in-depth: PersistentPreRunE should have already set the
+			// Formatter, but version may be invoked in contexts where it hasn't
+			// run (e.g., early --version flag). Create a fallback to stay safe.
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
