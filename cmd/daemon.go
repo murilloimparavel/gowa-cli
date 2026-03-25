@@ -238,8 +238,16 @@ func runDaemonLogs(cmd *cobra.Command, args []string) error {
 
 	// Read last 50 lines
 	lines := readLastLines(f, 50)
+
+	jsonMode, _ := cmd.Flags().GetBool("json")
+	if jsonMode {
+		return runCtx.Formatter.FormatSingle(map[string]interface{}{
+			"lines": lines,
+			"count": len(lines),
+		})
+	}
 	for _, line := range lines {
-		fmt.Println(line)
+		fmt.Fprintln(os.Stderr, line)
 	}
 
 	return nil

@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"io"
+	"os"
 )
 
 // Formatter is the interface that all output formatters must implement.
@@ -33,12 +34,20 @@ func New(format string, w io.Writer) Formatter {
 }
 
 // AutoDetect returns the format string based on flag values.
+// When no flag is explicitly set and stdout is not a TTY (pipe/redirect),
+// defaults to JSON for agent-friendly output.
 func AutoDetect(jsonFlag, quietFlag bool) string {
 	if jsonFlag {
 		return "json"
 	}
 	if quietFlag {
 		return "quiet"
+	}
+	// If stdout is not a TTY (piped or redirected), default to JSON
+	if fi, err := os.Stdout.Stat(); err == nil {
+		if (fi.Mode() & os.ModeCharDevice) == 0 {
+			return "json"
+		}
 	}
 	return "table"
 }

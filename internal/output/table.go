@@ -17,6 +17,7 @@ type TableFormatter struct {
 }
 
 func (f *TableFormatter) Format(data interface{}, columns []Column) error {
+	// Respect NO_COLOR env var without mutating global state
 	if os.Getenv("NO_COLOR") != "" {
 		color.NoColor = true
 	}

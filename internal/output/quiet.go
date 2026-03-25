@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sort"
 )
 
 type QuietFormatter struct {
@@ -73,9 +74,14 @@ func (f *QuietFormatter) FormatSingle(data interface{}) error {
 				return err
 			}
 		}
-		// Fallback: first value
-		for _, val := range m {
-			_, err := fmt.Fprintln(f.w, val)
+		// Fallback: first value (sorted keys for deterministic output)
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if len(keys) > 0 {
+			_, err := fmt.Fprintln(f.w, m[keys[0]])
 			return err
 		}
 	}
