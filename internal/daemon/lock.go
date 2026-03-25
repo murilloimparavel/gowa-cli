@@ -103,4 +103,5 @@ func CleanStale(paths *Paths) {
 	os.Remove(paths.PID)
 	os.Remove(paths.Socket)
 	os.Remove(paths.Token)
+	os.Remove(paths.Lock)
 }
