@@ -3,7 +3,6 @@ package cmd
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"os"
 	"time"
 
@@ -100,10 +99,18 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 		return daemon.RunForeground(paths, idleTimeout)
 	}
 
+	jsonMode, _ := cmd.Flags().GetBool("json")
+
 	pid, err := daemon.Start(paths, idleTimeout)
 	if err != nil {
 		// If already running, it's not an error — just inform
 		if pid > 0 {
+			if jsonMode {
+				return runCtx.Formatter.FormatSingle(map[string]interface{}{
+					"status": "already_running",
+					"pid":    pid,
+				})
+			}
 			fmt.Fprintf(os.Stderr, "Daemon already running (PID: %d)\n", pid)
 			return nil
 		}
@@ -115,6 +122,12 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if jsonMode {
+		return runCtx.Formatter.FormatSingle(map[string]interface{}{
+			"status": "started",
+			"pid":    pid,
+		})
+	}
 	fmt.Fprintf(os.Stderr, "Daemon started (PID: %d)\n", pid)
 	return nil
 }
@@ -134,6 +147,12 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	jsonMode, _ := cmd.Flags().GetBool("json")
+	if jsonMode {
+		return runCtx.Formatter.FormatSingle(map[string]interface{}{
+			"status": "stopped",
+		})
+	}
 	fmt.Fprintln(os.Stderr, "Daemon stopped")
 	return nil
 }
@@ -270,29 +289,4 @@ func readLastLines(f *os.File, n int) []string {
 	}
 
 	return lines
-}
-
-// seekToLastLines finds approximately the last n lines.
-func seekToLastLines(f *os.File, n int) {
-	info, err := f.Stat()
-	if err != nil || info.Size() == 0 {
-		return
-	}
-
-	// Estimate: average 100 bytes per line
-	offset := int64(n) * 100
-	if offset > info.Size() {
-		f.Seek(0, io.SeekStart)
-		return
-	}
-
-	f.Seek(-offset, io.SeekEnd)
-	// Read and discard partial first line
-	buf := make([]byte, 1)
-	for {
-		_, err := f.Read(buf)
-		if err != nil || buf[0] == '\n' {
-			break
-		}
-	}
 }

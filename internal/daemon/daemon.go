@@ -63,7 +63,9 @@ func Start(paths *Paths, idleTimeout time.Duration) (int, error) {
 	}
 
 	// Ensure log directory exists
-	os.MkdirAll(filepath.Dir(paths.Log), 0700)
+	if err := os.MkdirAll(filepath.Dir(paths.Log), 0700); err != nil {
+		return 0, fmt.Errorf("creating log directory: %w", err)
+	}
 
 	// Open log file for spawned process stdout/stderr
 	logFile, err := os.OpenFile(paths.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -229,6 +231,8 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		server.Shutdown()
 		store.Close()
 		wa.Close()
+		os.Remove(paths.Socket)
+		os.Remove(paths.Token)
 		return err
 	}
 
