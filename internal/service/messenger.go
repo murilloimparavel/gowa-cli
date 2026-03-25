@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
@@ -50,7 +51,9 @@ func (m *DaemonMessenger) logAudit(operation, recipient, result string, sendErr 
 	if sendErr != nil {
 		entry.ErrorMessage = sendErr.Error()
 	}
-	_ = safety.LogSendOperationTo(m.auditPath, entry)
+	if err := safety.LogSendOperationTo(m.auditPath, entry); err != nil {
+		slog.Warn("audit log failed", "error", err, "operation", operation, "recipient", recipient)
+	}
 }
 
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
