@@ -139,7 +139,7 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 
 	if !running {
 		if jsonMode {
-			runCtx.Formatter.FormatSingle(map[string]interface{}{
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
 				"running": false,
 				"mode":    "stopped",
 				"hint":    "Start with 'gowa daemon start'",
@@ -156,7 +156,7 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		// Can't connect to socket but process is running
 		if jsonMode {
-			runCtx.Formatter.FormatSingle(map[string]interface{}{
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
 				"running": true,
 				"pid":     pid,
 				"mode":    "daemon",
@@ -179,7 +179,7 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	if jsonMode {
-		runCtx.Formatter.FormatSingle(resp.Result)
+		return runCtx.Formatter.FormatSingle(resp.Result)
 	} else {
 		// Pretty print status
 		if status, ok := resp.Result.(map[string]interface{}); ok {
