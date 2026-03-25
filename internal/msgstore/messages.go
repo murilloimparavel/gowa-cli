@@ -3,6 +3,7 @@ package msgstore
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // Message represents a stored WhatsApp message.
@@ -97,6 +98,14 @@ func (s *MsgStore) GetMessages(chatJID string, limit int, filter MessageFilter) 
 	return scanMessages(rows)
 }
 
+// sanitizeFTS5Query escapes special characters for FTS5 MATCH queries.
+// Wraps the query in double quotes for literal matching.
+func sanitizeFTS5Query(query string) string {
+	// Escape double quotes by doubling them
+	escaped := strings.ReplaceAll(query, `"`, `""`)
+	return `"` + escaped + `"`
+}
+
 // SearchMessages searches messages by text content.
 // Uses FTS5 when available, falls back to LIKE.
 func (s *MsgStore) SearchMessages(query string, limit int) ([]*Message, error) {
@@ -115,7 +124,7 @@ func (s *MsgStore) SearchMessages(query string, limit int) ([]*Message, error) {
 			WHERE messages_fts MATCH ?
 			ORDER BY m.timestamp DESC
 			LIMIT ?
-		`, query, limit)
+		`, sanitizeFTS5Query(query), limit)
 	} else {
 		rows, err = s.db.Query(`
 			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to
