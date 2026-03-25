@@ -189,8 +189,8 @@ func TestGetMessages_SinceUntilSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMessages with until: %v", err)
 	}
-	if len(msgs) != 2 {
-		t.Errorf("until filter: expected 2 messages before ts 1710007200, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Errorf("until filter: expected 3 messages at or before ts 1710007200, got %d", len(msgs))
 	}
 
 	// Test since + until (range)
@@ -198,8 +198,8 @@ func TestGetMessages_SinceUntilSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMessages with since+until: %v", err)
 	}
-	if len(msgs) != 2 {
-		t.Errorf("range filter: expected 2 messages, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Errorf("range filter: expected 3 messages, got %d", len(msgs))
 	}
 
 	// Test search

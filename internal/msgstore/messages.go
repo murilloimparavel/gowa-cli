@@ -78,7 +78,7 @@ func (s *MsgStore) GetMessages(chatJID string, limit int, filter MessageFilter) 
 		args = append(args, filter.After)
 	}
 	if filter.Until > 0 {
-		query += ` AND timestamp < ?`
+		query += ` AND timestamp <= ?`
 		args = append(args, filter.Until)
 	}
 	if filter.Search != "" {
