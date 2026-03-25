@@ -120,6 +120,26 @@ func wrapError(operation string, err error) *clierr.CLIError {
 			Original: err,
 		}
 
+	// IQ timeout / media connection errors — transient network issues
+	case strings.Contains(err.Error(), "IQ timeout"),
+		strings.Contains(err.Error(), "iq timed out"):
+		return &clierr.CLIError{
+			Type:     "server_error",
+			Code:     5,
+			Message:  fmt.Sprintf("WhatsApp IQ request timed out (%s): %s", operation, err.Error()),
+			Recovery: "Server request timed out. Check connection and try again",
+			Original: err,
+		}
+	case strings.Contains(err.Error(), "failed to connect to media"),
+		strings.Contains(err.Error(), "media upload"):
+		return &clierr.CLIError{
+			Type:     "server_error",
+			Code:     5,
+			Message:  fmt.Sprintf("WhatsApp media connection failed (%s): %s", operation, err.Error()),
+			Recovery: "Media server unreachable. Check internet and try again",
+			Original: err,
+		}
+
 	// "no LID found" — upstream whatsmeow issue after fresh pairing
 	case strings.Contains(err.Error(), "no LID found"):
 		return &clierr.CLIError{

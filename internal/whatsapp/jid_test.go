@@ -19,6 +19,7 @@ func TestParseJID_PhoneNumber(t *testing.T) {
 		{"us number", "12025551234", "12025551234", types.DefaultUserServer},
 		{"short number", "1234567", "1234567", types.DefaultUserServer},
 		{"max length", "123456789012345", "123456789012345", types.DefaultUserServer},
+		{"with plus prefix", "+5511999999999", "5511999999999", types.DefaultUserServer},
 	}
 
 	for _, tt := range tests {
@@ -75,7 +76,6 @@ func TestParseJID_Errors(t *testing.T) {
 		{"too short", "123456", 2},
 		{"too long", "1234567890123456", 2},
 		{"letters mixed", "551199abc9999", 2},
-		{"with plus sign", "+5511999999999", 2},
 		{"with dashes", "55-11-999999999", 2},
 	}
 

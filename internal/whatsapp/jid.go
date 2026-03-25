@@ -16,6 +16,7 @@ var phoneRegex = regexp.MustCompile(`^\d{7,15}$`)
 // to a types.JID. Returns a CLIError on invalid input.
 func parseJID(input string) (types.JID, error) {
 	input = strings.TrimSpace(input)
+	input = strings.TrimPrefix(input, "+")
 	if input == "" {
 		return types.JID{}, &clierr.CLIError{
 			Type:     "usage_error",
