@@ -3,10 +3,13 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 
 	"github.com/spf13/cobra"
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 )
+
+var deviceIDPattern = regexp.MustCompile(`^\d+@s\.whatsapp\.net$`)
 
 var deviceCmd = &cobra.Command{
 	Use:   "device",
@@ -60,6 +63,15 @@ var deviceUseCmd = &cobra.Command{
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		deviceID := args[0]
+
+		if !deviceIDPattern.MatchString(deviceID) {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  fmt.Sprintf("Invalid device ID format: %s", deviceID),
+				Recovery: "Use format: <digits>@s.whatsapp.net (e.g., 628xxx@s.whatsapp.net)",
+			}
+		}
 
 		runCtx.Config.Set("device_id", deviceID)
 		if err := runCtx.Config.Save(); err != nil {
