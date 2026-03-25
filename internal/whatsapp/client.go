@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/murilloimparavel/gowa-cli/internal/clierr"
+
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -175,10 +177,35 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 	}, nil
 }
 
+const (
+	maxImageSize = 16 * 1024 * 1024  // 16MB
+	maxDocSize   = 100 * 1024 * 1024 // 100MB
+)
+
+func checkFileSize(path string, maxBytes int64, fileType string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return wrapError("checking file size", err)
+	}
+	if info.Size() > maxBytes {
+		return &clierr.CLIError{
+			Type:     "usage_error",
+			Code:     2,
+			Message:  fmt.Sprintf("File too large: %s is %dMB, max for %s is %dMB", path, info.Size()/(1024*1024), fileType, maxBytes/(1024*1024)),
+			Recovery: fmt.Sprintf("Use a file smaller than %dMB", maxBytes/(1024*1024)),
+		}
+	}
+	return nil
+}
+
 // SendImage sends an image with optional caption to the given recipient.
 func (w *WaClient) SendImage(ctx context.Context, to, filePath, caption string) (SendResult, error) {
 	jid, err := parseJID(to)
 	if err != nil {
+		return SendResult{}, err
+	}
+
+	if err := checkFileSize(filePath, maxImageSize, "image"); err != nil {
 		return SendResult{}, err
 	}
 
@@ -223,6 +250,10 @@ func (w *WaClient) SendImage(ctx context.Context, to, filePath, caption string) 
 func (w *WaClient) SendFile(ctx context.Context, to, filePath string) (SendResult, error) {
 	jid, err := parseJID(to)
 	if err != nil {
+		return SendResult{}, err
+	}
+
+	if err := checkFileSize(filePath, maxDocSize, "document"); err != nil {
 		return SendResult{}, err
 	}
 
