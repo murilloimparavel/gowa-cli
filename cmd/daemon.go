@@ -13,6 +13,16 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 )
 
+func wrapNewPathsError(err error) *clierr.CLIError {
+	return &clierr.CLIError{
+		Type:     "daemon_error",
+		Code:     1,
+		Message:  fmt.Sprintf("Failed to resolve daemon paths: %s", err),
+		Recovery: "Check permissions of ~/.config/gowa directory",
+		Original: err,
+	}
+}
+
 var daemonCmd = &cobra.Command{
 	Use:   "daemon",
 	Short: "Manage the WhatsApp background daemon",
@@ -60,7 +70,7 @@ func init() {
 func runDaemonStart(cmd *cobra.Command, args []string) error {
 	paths, err := daemon.NewPaths()
 	if err != nil {
-		return err
+		return wrapNewPathsError(err)
 	}
 
 	// Pre-check: session must exist before spawning daemon
@@ -112,7 +122,7 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 func runDaemonStop(cmd *cobra.Command, args []string) error {
 	paths, err := daemon.NewPaths()
 	if err != nil {
-		return err
+		return wrapNewPathsError(err)
 	}
 
 	if err := daemon.Stop(paths); err != nil {
@@ -131,7 +141,7 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 func runDaemonStatus(cmd *cobra.Command, args []string) error {
 	paths, err := daemon.NewPaths()
 	if err != nil {
-		return err
+		return wrapNewPathsError(err)
 	}
 
 	running, pid := daemon.IsRunning(paths.PID)
@@ -212,7 +222,7 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 func runDaemonLogs(cmd *cobra.Command, args []string) error {
 	paths, err := daemon.NewPaths()
 	if err != nil {
-		return err
+		return wrapNewPathsError(err)
 	}
 
 	f, err := os.Open(paths.Log)
