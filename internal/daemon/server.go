@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -191,7 +192,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	}
 
 	// Token authentication
-	if req.Token != s.token {
+	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.token)) != 1 {
 		writeResponse(conn, RPCResponse{
 			JSONRPC: "2.0",
 			Error:   &RPCError{Code: -32001, Message: "Invalid token"},
