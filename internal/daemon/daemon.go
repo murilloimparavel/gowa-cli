@@ -102,7 +102,7 @@ func Start(paths *Paths, idleTimeout time.Duration) (int, error) {
 		}
 	}
 
-	return pid, nil
+	return pid, fmt.Errorf("daemon started (PID: %d) but socket not ready after 5s — check 'gowa daemon logs'", pid)
 }
 
 // Stop sends SIGTERM to the daemon and waits for it to exit.
@@ -808,7 +808,11 @@ func (d *Daemon) registerHandlers() {
 
 		// Typing indicator before text messages (anti-ban measure)
 		if err := d.wa.SendChatPresence(ctx, p.To, true); err == nil {
-			time.Sleep(1500 * time.Millisecond) // typing_delay_ms default
+			select {
+			case <-time.After(1500 * time.Millisecond):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 			d.wa.SendChatPresence(ctx, p.To, false)
 		}
 
