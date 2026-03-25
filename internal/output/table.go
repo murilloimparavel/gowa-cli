@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"reflect"
 	"strings"
@@ -12,6 +13,12 @@ import (
 	"github.com/fatih/color"
 )
 
+// TableFormatter renders data as a human-readable aligned table using text/tabwriter.
+//
+// Known limitation: tabwriter calculates column widths using byte length, not display
+// width. Unicode characters that occupy more than one terminal cell (e.g., CJK ideographs,
+// some emoji) will cause column misalignment. A future improvement could use
+// github.com/mattn/go-runewidth to compute accurate display widths and pad accordingly.
 type TableFormatter struct {
 	w io.Writer
 }
@@ -48,6 +55,9 @@ func (f *TableFormatter) Format(data interface{}, columns []Column) error {
 	return tw.Flush()
 }
 
+// FormatSingle outputs a single object as JSON even in table mode.
+// This is intentional: key-value table rendering is not implemented,
+// and JSON provides a clear, parseable fallback for single-object output.
 func (f *TableFormatter) FormatSingle(data interface{}) error {
 	b, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
@@ -93,6 +103,8 @@ func toRows(data interface{}, columns []Column) ([][]string, error) {
 		for i, col := range columns {
 			if val, ok := item[col.Field]; ok {
 				row[i] = fmt.Sprintf("%v", val)
+			} else {
+				slog.Debug("table: missing field in data row", "field", col.Field)
 			}
 		}
 		rows = append(rows, row)

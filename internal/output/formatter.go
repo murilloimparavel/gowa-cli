@@ -2,8 +2,10 @@ package output
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // Formatter is the interface that all output formatters must implement.
@@ -116,8 +118,10 @@ func FilterColumns(columns []Column, fields []string) []Column {
 		}
 	}
 
-	// If no columns matched, return original to avoid empty output
+	// If no columns matched, warn and return original to avoid empty output
 	if len(filtered) == 0 {
+		fmt.Fprintf(os.Stderr, "Warning: no columns matched fields [%s]; showing all columns\n",
+			strings.Join(fields, ", "))
 		return columns
 	}
 	return filtered
@@ -125,12 +129,37 @@ func FilterColumns(columns []Column, fields []string) []Column {
 
 func filterMap(m map[string]interface{}, fieldSet map[string]bool) map[string]interface{} {
 	result := make(map[string]interface{}, len(fieldSet))
-	for k, v := range m {
-		if fieldSet[k] {
-			result[k] = v
+	for field := range fieldSet {
+		if strings.Contains(field, ".") {
+			// Dot-notation: traverse nested maps (e.g., "status.connection").
+			if val, ok := getNestedValue(m, field); ok {
+				result[field] = val
+			}
+		} else {
+			if val, ok := m[field]; ok {
+				result[field] = val
+			}
 		}
 	}
 	return result
+}
+
+// getNestedValue traverses nested map[string]interface{} using a dot-separated
+// path (e.g., "status.connection" looks up m["status"]["connection"]).
+func getNestedValue(m map[string]interface{}, path string) (interface{}, bool) {
+	parts := strings.Split(path, ".")
+	var current interface{} = m
+	for _, part := range parts {
+		cm, ok := current.(map[string]interface{})
+		if !ok {
+			return nil, false
+		}
+		current, ok = cm[part]
+		if !ok {
+			return nil, false
+		}
+	}
+	return current, true
 }
 
 func filterViaJSON(data interface{}, fieldSet map[string]bool) interface{} {

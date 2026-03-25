@@ -93,78 +93,51 @@ func (m *DaemonMessenger) callWithRetry(ctx context.Context, method string, para
 	return nil, lastErr
 }
 
+// doSend is the common send logic shared by SendText, SendImage, and SendFile.
+// It calls the daemon RPC method with retry, logs audit entries, parses the result,
+// and wraps transport errors into CLIError.
+func (m *DaemonMessenger) doSend(ctx context.Context, operation, rpcMethod, to string, params map[string]string) (*SendResult, error) {
+	resp, err := m.callWithRetry(ctx, rpcMethod, params)
+	if err != nil {
+		m.logAudit(operation, to, "error", err)
+		return nil, &clierr.CLIError{
+			Type:     "whatsapp_error",
+			Code:     5,
+			Message:  fmt.Sprintf("Daemon send failed: %s", err),
+			Recovery: "Check daemon status with 'gowa daemon status'",
+			Original: err,
+		}
+	}
+	result, parseErr := parseDaemonResult(resp)
+	if parseErr != nil {
+		m.logAudit(operation, to, "error", parseErr)
+		return nil, parseErr
+	}
+	m.logAudit(operation, to, "success", nil)
+	return result, nil
+}
+
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
-	resp, err := m.callWithRetry(ctx, "send.text", map[string]string{
+	return m.doSend(ctx, "send_text", "send.text", to, map[string]string{
 		"to":       to,
 		"message":  message,
 		"reply_to": replyTo,
 	})
-	if err != nil {
-		m.logAudit("send_text", to, "error", err)
-		return nil, &clierr.CLIError{
-			Type:     "whatsapp_error",
-			Code:     5,
-			Message:  fmt.Sprintf("Daemon send failed: %s", err),
-			Recovery: "Check daemon status with 'gowa daemon status'",
-			Original: err,
-		}
-	}
-	result, parseErr := parseDaemonResult(resp)
-	if parseErr != nil {
-		m.logAudit("send_text", to, "error", parseErr)
-		return nil, parseErr
-	}
-	m.logAudit("send_text", to, "success", nil)
-	return result, nil
 }
 
 func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error) {
-	resp, err := m.callWithRetry(ctx, "send.image", map[string]string{
+	return m.doSend(ctx, "send_image", "send.image", to, map[string]string{
 		"to":      to,
 		"file":    filePath,
 		"caption": caption,
 	})
-	if err != nil {
-		m.logAudit("send_image", to, "error", err)
-		return nil, &clierr.CLIError{
-			Type:     "whatsapp_error",
-			Code:     5,
-			Message:  fmt.Sprintf("Daemon send failed: %s", err),
-			Recovery: "Check daemon status with 'gowa daemon status'",
-			Original: err,
-		}
-	}
-	result, parseErr := parseDaemonResult(resp)
-	if parseErr != nil {
-		m.logAudit("send_image", to, "error", parseErr)
-		return nil, parseErr
-	}
-	m.logAudit("send_image", to, "success", nil)
-	return result, nil
 }
 
 func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*SendResult, error) {
-	resp, err := m.callWithRetry(ctx, "send.file", map[string]string{
+	return m.doSend(ctx, "send_file", "send.file", to, map[string]string{
 		"to":   to,
 		"file": filePath,
 	})
-	if err != nil {
-		m.logAudit("send_file", to, "error", err)
-		return nil, &clierr.CLIError{
-			Type:     "whatsapp_error",
-			Code:     5,
-			Message:  fmt.Sprintf("Daemon send failed: %s", err),
-			Recovery: "Check daemon status with 'gowa daemon status'",
-			Original: err,
-		}
-	}
-	result, parseErr := parseDaemonResult(resp)
-	if parseErr != nil {
-		m.logAudit("send_file", to, "error", parseErr)
-		return nil, parseErr
-	}
-	m.logAudit("send_file", to, "success", nil)
-	return result, nil
 }
 
 func (m *DaemonMessenger) Close() error { return nil }
