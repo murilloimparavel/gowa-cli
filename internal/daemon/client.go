@@ -13,6 +13,7 @@ import (
 type Client struct {
 	sockPath string
 	token    string
+	Timeout  time.Duration
 }
 
 // NewClient creates a daemon RPC client.
@@ -25,6 +26,7 @@ func NewClient(sockPath, tokenPath string) (*Client, error) {
 	return &Client{
 		sockPath: sockPath,
 		token:    string(tokenData),
+		Timeout:  30 * time.Second,
 	}, nil
 }
 
@@ -37,7 +39,7 @@ func (c *Client) Call(method string, params interface{}) (*RPCResponse, error) {
 	defer conn.Close()
 
 	// Set deadline
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	conn.SetDeadline(time.Now().Add(c.Timeout))
 
 	// Build request
 	paramsJSON, err := json.Marshal(params)

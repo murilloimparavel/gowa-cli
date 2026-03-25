@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 	"github.com/murilloimparavel/gowa-cli/internal/config"
@@ -73,6 +75,11 @@ Get started:
 			cfg.Set("device_id", d)
 		}
 
+		// Apply --no-color flag
+		if noColor, _ := cmd.Flags().GetBool("no-color"); noColor {
+			color.NoColor = true
+		}
+
 		jsonFlag, _ := cmd.Flags().GetBool("json")
 		quietFlag, _ := cmd.Flags().GetBool("quiet")
 		format := output.AutoDetect(jsonFlag, quietFlag)
@@ -111,6 +118,13 @@ Get started:
 				Message:  fmt.Sprintf("Cannot connect to daemon: %s", dcErr),
 				Recovery: "Try 'gowa daemon stop && gowa daemon start'",
 				Original: dcErr,
+			}
+		}
+
+		// Apply --timeout flag to daemon client
+		if timeoutStr, _ := cmd.Flags().GetString("timeout"); timeoutStr != "" {
+			if d, err := time.ParseDuration(timeoutStr); err == nil {
+				dc.Timeout = d
 			}
 		}
 
