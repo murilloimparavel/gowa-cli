@@ -41,6 +41,7 @@ func (s *MsgStore) UpsertChat(chat *Chat) error {
 				THEN excluded.last_msg_preview
 				ELSE chats.last_msg_preview
 			END,
+			unread_count = excluded.unread_count,
 			archived = excluded.archived,
 			pinned = excluded.pinned,
 			muted_until = excluded.muted_until

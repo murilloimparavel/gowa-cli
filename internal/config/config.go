@@ -15,7 +15,8 @@ const (
 )
 
 type Config struct {
-	v *viper.Viper
+	v       *viper.Viper
+	userSet map[string]bool // tracks keys explicitly set by the user
 }
 
 func New() (*Config, error) {
@@ -29,9 +30,15 @@ func New() (*Config, error) {
 	v.SetEnvPrefix("GOWA")
 	v.AutomaticEnv()
 
+	// L-23: Explicit BindEnv so each config key maps to its GOWA_ env var.
+	_ = v.BindEnv("device_id", "GOWA_DEVICE_ID")
+	_ = v.BindEnv("output", "GOWA_OUTPUT")
+	_ = v.BindEnv("risk_accepted", "GOWA_RISK_ACCEPTED")
+	_ = v.BindEnv("timeout", "GOWA_TIMEOUT")
+
 	configDir, err := configPath()
 	if err != nil {
-		return &Config{v: v}, nil
+		return &Config{v: v, userSet: make(map[string]bool)}, nil
 	}
 
 	v.SetConfigName(configFileName)
@@ -44,7 +51,14 @@ func New() (*Config, error) {
 		}
 	}
 
-	return &Config{v: v}, nil
+	// Mark keys loaded from the config file as user-set.
+	cfg := &Config{v: v, userSet: make(map[string]bool)}
+	for _, k := range v.AllKeys() {
+		if v.InConfig(k) {
+			cfg.userSet[k] = true
+		}
+	}
+	return cfg, nil
 }
 
 func (c *Config) DeviceID() string    { return c.v.GetString("device_id") }
@@ -54,16 +68,20 @@ func (c *Config) Timeout() string       { return c.v.GetString("timeout") }
 
 func (c *Config) Set(key, value string) {
 	c.v.Set(key, value)
+	c.userSet[key] = true
 }
 
 func (c *Config) SetValue(key string, value interface{}) {
 	c.v.Set(key, value)
+	c.userSet[key] = true
 }
 
 func (c *Config) GetBool(key string) bool {
 	return c.v.GetBool(key)
 }
 
+// Save writes only user-modified keys to the config file, avoiding
+// pollution with default values (L-24).
 func (c *Config) Save() error {
 	dir, err := configPath()
 	if err != nil {
@@ -76,16 +94,28 @@ func (c *Config) Save() error {
 
 	fp := filepath.Join(dir, configFileName+"."+configFileType)
 
-	if err := c.v.WriteConfigAs(fp); err != nil {
+	// Build a viper instance with only user-set keys so defaults
+	// are not persisted to disk.
+	sparse := viper.New()
+	for k := range c.userSet {
+		sparse.Set(k, c.v.Get(k))
+	}
+
+	if err := sparse.WriteConfigAs(fp); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 
 	return os.Chmod(fp, 0600)
 }
 
-func (c *Config) ConfigPath() string {
-	dir, _ := configPath()
-	return filepath.Join(dir, configFileName+"."+configFileType)
+// ConfigPath returns the full path to the config file, propagating any
+// error from the underlying configPath call (L-25).
+func (c *Config) ConfigPath() (string, error) {
+	dir, err := configPath()
+	if err != nil {
+		return "", fmt.Errorf("resolving config dir: %w", err)
+	}
+	return filepath.Join(dir, configFileName+"."+configFileType), nil
 }
 
 func configPath() (string, error) {

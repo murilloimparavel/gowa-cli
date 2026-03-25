@@ -82,8 +82,8 @@ func (s *MsgStore) GetMessages(chatJID string, limit int, filter MessageFilter) 
 		args = append(args, filter.Until)
 	}
 	if filter.Search != "" {
-		query += ` AND text LIKE ?`
-		args = append(args, "%"+filter.Search+"%")
+		query += ` AND text LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(filter.Search)+"%")
 	}
 
 	query += ` ORDER BY timestamp DESC LIMIT ?`
@@ -129,10 +129,10 @@ func (s *MsgStore) SearchMessages(query string, limit int) ([]*Message, error) {
 		rows, err = s.db.Query(`
 			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to
 			FROM messages
-			WHERE text LIKE ?
+			WHERE text LIKE ? ESCAPE '\'
 			ORDER BY timestamp DESC
 			LIMIT ?
-		`, "%"+query+"%", limit)
+		`, "%"+escapeLike(query)+"%", limit)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("searching messages: %w", err)
@@ -168,6 +168,13 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 		messages = append(messages, &msg)
 	}
 	return messages, rows.Err()
+}
+
+// escapeLike escapes SQL LIKE metacharacters (%, _, \) so user input
+// is matched literally. Uses backslash as the ESCAPE character.
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 func boolToInt(b bool) int {
