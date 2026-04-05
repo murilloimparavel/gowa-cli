@@ -79,6 +79,12 @@
 | `cmd/group.go` | Modified | W2-1 | Added gowa:write annotation to groupCreateCmd, groupLeaveCmd, groupJoinCmd; runtime read-only check for invite-link --reset |
 | `cmd/logout.go` | Modified | W2-1 | Added gowa:write annotation to logoutCmd |
 | `cmd/context.go` | Modified | W2-1 | Added read_only to config section output |
+| `internal/privacy/constraints.go` | Created | W2-2 | ConstraintEngine with pattern matching (exact/prefix/suffix/wildcard) |
+| `internal/privacy/constraints_test.go` | Created | W2-2 | Tests for ConstraintEngine (6 test functions) |
+| `internal/config/config.go` | Modified | W2-2 | Added privacy.default, privacy.constraints config + PrivacyEngine() |
+| `cmd/privacy.go` | Created | W2-2 | privacy list/set/check commands |
+| `cmd/root.go` | Modified | W2-2 | Added gowa privacy to bypass list |
+| `internal/daemon/daemon.go` | Modified | W2-2 | Privacy enforcement: send pre-check, list/search post-filtering |
 
 **Legend:** Created | Modified | Deleted
 
@@ -142,6 +148,37 @@
 - [x] `go build ./...` passes
 - [x] `go vet ./...` passes
 - [x] `go test ./...` passes
+
+---
+## 2026-04-05 - W2-2: Privacy Constraints — per-JID access control with pattern matching
+
+**Status:** ✅ Complete
+
+### What was implemented
+- ConstraintEngine in `internal/privacy/` with pattern matching (exact > prefix > suffix > wildcard)
+- Config section `privacy.default` + `privacy.constraints` with viper UnmarshalKey
+- `gowa privacy list|set|check` commands (bypass daemon, config-only)
+- Daemon-side enforcement: pre-handler check blocks send to read/none JIDs, post-handler filtering removes none-level entries from chat.list, chat.messages, chat.search, contact.list, contact.search
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/privacy/constraints.go` | Created | ConstraintEngine, Level types, pattern matching |
+| `internal/privacy/constraints_test.go` | Created | 6 test functions covering all match patterns |
+| `internal/config/config.go` | Modified | Privacy config defaults + PrivacyEngine() builder |
+| `cmd/privacy.go` | Created | list/set/check subcommands |
+| `cmd/root.go` | Modified | Added privacy to bypass list |
+| `internal/daemon/daemon.go` | Modified | Privacy engine init + enforcement in 8 RPC handlers |
+
+### Learnings
+- **Pattern:** Enforcement at daemon RPC level means MCP and CLI both inherit constraints automatically
+- **Pattern:** Post-handler filtering is cleaner than modifying store queries for privacy
+- **Gotcha:** viper.UnmarshalKey requires mapstructure tags on structs for nested config
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes (including 6 new privacy tests)
 
 ---
 

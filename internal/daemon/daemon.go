@@ -20,7 +20,9 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"gopkg.in/natefinch/lumberjack.v2"
 
+	"github.com/murilloimparavel/gowa-cli/internal/config"
 	"github.com/murilloimparavel/gowa-cli/internal/msgstore"
+	"github.com/murilloimparavel/gowa-cli/internal/privacy"
 	"github.com/murilloimparavel/gowa-cli/internal/safety"
 	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
@@ -42,6 +44,7 @@ type Daemon struct {
 	wa         *whatsapp.WaClient
 	store      *msgstore.MsgStore
 	cb         *safety.CircuitBreaker
+	privacy    *privacy.ConstraintEngine
 	started    time.Time
 	connStatus atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
 	cancelFunc context.CancelFunc
@@ -201,6 +204,15 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	// Circuit breaker: 5 failures in 30min window → 30min cooldown
 	cb := safety.NewCircuitBreaker(5, 30*time.Minute, 30*time.Minute)
 
+	// Load privacy constraints from config
+	var privacyEngine *privacy.ConstraintEngine
+	cfg, cfgErr := config.New()
+	if cfgErr == nil {
+		privacyEngine = cfg.PrivacyEngine()
+	} else {
+		privacyEngine = privacy.NewConstraintEngine("full", nil)
+	}
+
 	d := &Daemon{
 		paths:      paths,
 		lock:       lock,
@@ -208,6 +220,7 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		wa:         wa,
 		store:      store,
 		cb:         cb,
+		privacy:    privacyEngine,
 		started:    time.Now(),
 		cancelFunc: cancel,
 	}
@@ -689,7 +702,18 @@ func (d *Daemon) registerHandlers() {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		return d.store.GetChats(p.Limit)
+		chats, err := d.store.GetChats(p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		// Privacy: filter out none-level chats
+		filtered := make([]*msgstore.Chat, 0, len(chats))
+		for _, c := range chats {
+			if d.privacy.AllowRead(c.JID) {
+				filtered = append(filtered, c)
+			}
+		}
+		return filtered, nil
 	})
 
 	d.server.Register("chat.messages", func(params json.RawMessage) (interface{}, error) {
@@ -706,6 +730,11 @@ func (d *Daemon) registerHandlers() {
 		}
 		if p.JID == "" {
 			return nil, fmt.Errorf("jid is required")
+		}
+
+		// Privacy: block access to none-level chats
+		if !d.privacy.AllowRead(p.JID) {
+			return nil, fmt.Errorf("access denied: chat %s is restricted by privacy constraints", p.JID)
 		}
 
 		filter := msgstore.MessageFilter{
@@ -760,7 +789,18 @@ func (d *Daemon) registerHandlers() {
 		if p.Query == "" {
 			return nil, fmt.Errorf("query is required")
 		}
-		return d.store.SearchMessages(p.Query, p.Limit)
+		msgs, err := d.store.SearchMessages(p.Query, p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		// Privacy: filter out messages from none-level chats
+		filtered := make([]*msgstore.Message, 0, len(msgs))
+		for _, m := range msgs {
+			if d.privacy.AllowRead(m.ChatJID) {
+				filtered = append(filtered, m)
+			}
+		}
+		return filtered, nil
 	})
 
 	// Contact operations
@@ -771,7 +811,18 @@ func (d *Daemon) registerHandlers() {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		return d.store.GetContacts(p.Limit)
+		contacts, err := d.store.GetContacts(p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		// Privacy: filter out none-level contacts
+		filtered := make([]*msgstore.Contact, 0, len(contacts))
+		for _, c := range contacts {
+			if d.privacy.AllowRead(c.JID) {
+				filtered = append(filtered, c)
+			}
+		}
+		return filtered, nil
 	})
 
 	d.server.Register("contact.search", func(params json.RawMessage) (interface{}, error) {
@@ -785,7 +836,18 @@ func (d *Daemon) registerHandlers() {
 		if p.Query == "" {
 			return nil, fmt.Errorf("query is required")
 		}
-		return d.store.SearchContacts(p.Query, p.Limit)
+		contacts, err := d.store.SearchContacts(p.Query, p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		// Privacy: filter out none-level contacts
+		filtered := make([]*msgstore.Contact, 0, len(contacts))
+		for _, c := range contacts {
+			if d.privacy.AllowRead(c.JID) {
+				filtered = append(filtered, c)
+			}
+		}
+		return filtered, nil
 	})
 
 	// Rate limiter state path (shared between CLI and daemon)
@@ -806,6 +868,11 @@ func (d *Daemon) registerHandlers() {
 		}
 		if err := safety.ValidatePhone(p.To); err != nil {
 			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
+
+		// Privacy constraint check
+		if !d.privacy.AllowWrite(p.To) {
+			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
 		}
 
 		// Rate limit check (authoritative — daemon is the gate)
@@ -848,6 +915,11 @@ func (d *Daemon) registerHandlers() {
 			return nil, fmt.Errorf("invalid file path: %w", err)
 		}
 
+		// Privacy constraint check
+		if !d.privacy.AllowWrite(p.To) {
+			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
+		}
+
 		if err := safety.CheckAndRecordSend(statePath); err != nil {
 			return nil, err
 		}
@@ -873,6 +945,11 @@ func (d *Daemon) registerHandlers() {
 		}
 		if err := safety.ValidateFilePath(p.File); err != nil {
 			return nil, fmt.Errorf("invalid file path: %w", err)
+		}
+
+		// Privacy constraint check
+		if !d.privacy.AllowWrite(p.To) {
+			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
 		}
 
 		if err := safety.CheckAndRecordSend(statePath); err != nil {

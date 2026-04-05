@@ -77,8 +77,8 @@
         "internal/daemon/server.go",
         "internal/service/messenger.go"
       ],
-      "passes": false,
-      "notes": "DEPENDS ON W2-1 (read-only mode). Pattern matching order: exact JID > prefix > wildcard group > default. Config format: privacy.default: full, privacy.constraints: [{pattern, level}]. Use viper.UnmarshalKey('privacy.constraints', &constraints) for nested config. Enforcement in daemon server.go: post-handler result filtering for list/search RPCs, pre-handler check for send RPCs. Messenger.go changes may NOT be needed if enforcement is daemon-side only."
+      "passes": true,
+      "notes": "DEPENDS ON W2-1 (read-only mode). Pattern matching order: exact JID > prefix > wildcard group > default. Config format: privacy.default: full, privacy.constraints: [{pattern, level}]. Use viper.UnmarshalKey('privacy.constraints', &constraints) for nested config. Enforcement in daemon server.go: post-handler result filtering for list/search RPCs, pre-handler check for send RPCs. Messenger.go changes may NOT be needed if enforcement is daemon-side only. Implementation: ConstraintEngine in internal/privacy, config integration via PrivacyEngine(), daemon-side enforcement for all send/list/search RPCs."
     },
     {
       "id": "W2-3",
