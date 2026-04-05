@@ -7,6 +7,50 @@ adhering to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-04-05
+
+### Added — Wave 1: Distribution & Discoverability
+- `.goreleaser.yaml` — cross-platform builds (linux/darwin amd64+arm64, windows/amd64)
+- CI/CD pipelines — `ci.yml` (build/test/lint on push/PR), `release.yml` (GoReleaser on tags)
+- Homebrew tap — `brew install murilloimparavel/tap/gowa`
+- Scoop bucket — Windows package manager support
+- `SKILL.md` — agent skill manifest for awesome-agent-skills submission
+- `install-skill.sh` — multi-agent installer (Claude Code, Codex, Cursor, Gemini, Copilot, Windsurf, OpenCode)
+- `agent-configs/` — pre-built config files for 7 AI coding agents
+- `gowa context` — aggregated state dump optimized for LLM context windows (daemon, rate limits, chats, config)
+- README "For AI Agents" section with quick start, badges, and discovery links
+
+### Added — Wave 2: Safety & Privacy
+- **Read-only mode** — `--read-only` flag / `GOWA_READ_ONLY` env blocks all write operations via Cobra annotations
+- **Privacy constraints** — per-JID access control (full/read/none) with wildcard patterns, enforced at daemon RPC layer
+- **Auto-presence simulation** — human-like online→composing→delay→send→paused→offline sequence (anti-ban)
+- **Per-recipient rate limiting** — 5/hr, 20/day per JID + 50 unique recipients/day (on top of global 3/min, 30/hr, 200/day)
+- **Enhanced audit log** — GDPR/LGPD compliant: sha256 JID hashing, `gowa audit export/purge/stats`, 90-day retention
+- **Doctor command** — `gowa doctor` with 10 health checks (daemon, session, config, state, audit, rate limits, privacy, disk, socket, whatsmeow version) and `--fix` auto-repair
+
+### Added — Wave 3: Agent Integration
+- **MCP server** — `gowa mcp` starts stdio MCP server (mark3labs/mcp-go) with 22 tools + 7 gowa:// resources
+  - 12 read tools (list_chats, search_messages, get_context, check_number, etc.)
+  - 6 write tools (send_text, send_image, send_file, send_reaction, edit_message, delete_message)
+  - 4 group tools (create_group, leave_group, get_invite_link, join_group)
+- **Message reactions** — `gowa send reaction` with emoji/remove, incoming reactions stored and searchable
+- **Message edit & delete** — `gowa send edit/delete` with correct waE2E protobuf construction
+- **Voice notes (PTT)** — `gowa send voice` with 64-byte waveform generation, ogg native + ffmpeg conversion
+- **Link preview auto-generation** — OGP metadata fetching, 5s timeout, 24h SQLite cache, `--no-preview`
+- **NDJSON lifecycle events** — `gowa daemon start --events` streams 10 event types to stderr
+
+### Added — Wave 4: Feature Parity & Beyond
+- **Multi-account support** — `gowa account add/list/use/remove`, per-account isolation, `--account` flag, auto-migration
+- **Chat state management** — `gowa chat archive/unarchive/pin/unpin/mute/unmute/mark-read`
+- **JID aliasing** — `gowa alias set/list/remove`, resolved in parseJID before all operations
+- **Multi-format output** — `--output jsonl|csv|tsv` + `--fields` column selection (backward-compatible with `--json`/`--quiet`)
+- **Chat/message export** — `gowa chat export/export-all` with streaming pagination, formats: jsonl/json/csv/md
+- **Message forwarding** — `gowa send forward` with ContextInfo.IsForwarded, raw proto storage
+- **Business message parsing** — template, list, reply button, product, catalog, order types with FTS5 indexing
+- **WhatsApp channels/newsletters** — `gowa channel list/messages/subscribe/unsubscribe`
+- **Media download** — `gowa media download` single + batch, whatsmeow DownloadAny with decryption
+- **History backfill** — `gowa sync history/status` via reconnection-based sync with dedup
+
 ## [0.6.0] — 2026-03-23
 
 ### Added
