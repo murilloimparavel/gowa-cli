@@ -25,6 +25,7 @@ type Messenger interface {
 	SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error)
 	SendFile(ctx context.Context, to, filePath string) (*SendResult, error)
 	SetNoPresence(noPresence bool)
+	SetNoPreview(noPreview bool)
 	Close() error
 }
 
@@ -33,6 +34,7 @@ type DaemonMessenger struct {
 	client     *daemon.Client
 	auditPath  string
 	noPresence bool
+	noPreview  bool
 }
 
 // NewDaemonMessenger creates a messenger that routes through the daemon.
@@ -123,12 +125,17 @@ func (m *DaemonMessenger) SetNoPresence(noPresence bool) {
 	m.noPresence = noPresence
 }
 
+func (m *DaemonMessenger) SetNoPreview(noPreview bool) {
+	m.noPreview = noPreview
+}
+
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
 	return m.doSend(ctx, "send_text", "send.text", to, map[string]interface{}{
 		"to":          to,
 		"message":     message,
 		"reply_to":    replyTo,
 		"no_presence": m.noPresence,
+		"no_preview":  m.noPreview,
 	})
 }
 

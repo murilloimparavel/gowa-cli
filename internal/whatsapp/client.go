@@ -14,6 +14,7 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
@@ -202,6 +203,55 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 	}, nil
 }
 
+// SendTextWithPreview sends a text message with optional link preview.
+// Falls back to SendText if preview is nil.
+func (w *WaClient) SendTextWithPreview(ctx context.Context, to, message, replyTo string, preview *LinkPreview) (SendResult, error) {
+	if preview == nil || preview.Title == "" {
+		return w.SendText(ctx, to, message, replyTo)
+	}
+
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(to)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	extMsg := &waE2E.ExtendedTextMessage{
+		Text:          proto.String(message),
+		MatchedText:   proto.String(preview.URL),
+		Title:         proto.String(preview.Title),
+		Description:   proto.String(preview.Description),
+		PreviewType:   waE2E.ExtendedTextMessage_IMAGE.Enum(),
+	}
+	if len(preview.Thumbnail) > 0 {
+		extMsg.JPEGThumbnail = preview.Thumbnail
+	}
+
+	// Add reply context if needed
+	if replyTo != "" {
+		ctxInfo := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
+		if jid.Server == types.GroupServer {
+			ctxInfo.Participant = proto.String(w.client.Store.ID.String())
+		}
+		extMsg.ContextInfo = ctxInfo
+	}
+
+	msg := &waE2E.Message{ExtendedTextMessage: extMsg}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return SendResult{}, wrapError("sending text with preview", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "sent",
+	}, nil
+}
+
 const (
 	maxImageSize = 16 * 1024 * 1024  // 16MB
 	maxDocSize   = 100 * 1024 * 1024 // 100MB
@@ -324,6 +374,182 @@ func (w *WaClient) SendFile(ctx context.Context, to, filePath string) (SendResul
 		MessageID: string(resp.ID),
 		Timestamp: resp.Timestamp.Unix(),
 		Status:    "sent",
+	}, nil
+}
+
+// SendReaction sends or removes a reaction to/from a message.
+// Empty emoji removes the reaction.
+func (w *WaClient) SendReaction(ctx context.Context, chatJID, messageID, senderJID, emoji string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	// Build the message key for the target message
+	fromMe := senderJID == w.client.Store.ID.String()
+	msgKey := &waCommon.MessageKey{
+		RemoteJID: proto.String(chatJID),
+		FromMe:    proto.Bool(fromMe),
+		ID:        proto.String(messageID),
+	}
+	if jid.Server == types.GroupServer && !fromMe {
+		msgKey.Participant = proto.String(senderJID)
+	}
+
+	msg := &waE2E.Message{
+		ReactionMessage: &waE2E.ReactionMessage{
+			Key:  msgKey,
+			Text: proto.String(emoji),
+		},
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return SendResult{}, wrapError("sending reaction", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "sent",
+	}, nil
+}
+
+// SendVoice sends a voice note (PTT) to the given recipient.
+func (w *WaClient) SendVoice(ctx context.Context, to, filePath string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(to)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	audio, err := PrepareVoiceNote(filePath)
+	if err != nil {
+		return SendResult{}, &clierr.CLIError{
+			Type:     "usage_error",
+			Code:     2,
+			Message:  fmt.Sprintf("Voice note preparation failed: %s", err),
+			Recovery: "Supported formats: .ogg, .mp3, .wav, .m4a. Non-ogg requires ffmpeg.",
+		}
+	}
+
+	uploadResp, err := w.client.Upload(ctx, audio.Data, whatsmeow.MediaAudio)
+	if err != nil {
+		return SendResult{}, wrapError("uploading voice note", err)
+	}
+
+	msg := &waE2E.Message{
+		AudioMessage: &waE2E.AudioMessage{
+			URL:           &uploadResp.URL,
+			DirectPath:    &uploadResp.DirectPath,
+			MediaKey:      uploadResp.MediaKey,
+			FileEncSHA256: uploadResp.FileEncSHA256,
+			FileSHA256:    uploadResp.FileSHA256,
+			FileLength:    &uploadResp.FileLength,
+			Mimetype:      proto.String(audio.Mimetype),
+			Seconds:       proto.Uint32(audio.Duration),
+			PTT:           proto.Bool(true),
+			Waveform:      audio.Waveform,
+		},
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return SendResult{}, wrapError("sending voice note", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "sent",
+	}, nil
+}
+
+// EditMessage edits a previously sent message. Only works on own messages.
+func (w *WaClient) EditMessage(ctx context.Context, chatJID, messageID, newText string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	ownJID := w.client.Store.ID.String()
+	msgKey := &waCommon.MessageKey{
+		RemoteJID: proto.String(chatJID),
+		FromMe:    proto.Bool(true),
+		ID:        proto.String(messageID),
+	}
+
+	// For groups, need participant
+	if jid.Server == types.GroupServer {
+		msgKey.Participant = proto.String(ownJID)
+	}
+
+	msg := &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Key:           msgKey,
+			Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			EditedMessage: &waE2E.Message{Conversation: proto.String(newText)},
+		},
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return SendResult{}, wrapError("editing message", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "edited",
+	}, nil
+}
+
+// RevokeMessage deletes (revokes for everyone) a previously sent message.
+// Only works on own messages.
+func (w *WaClient) RevokeMessage(ctx context.Context, chatJID, messageID string) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	ownJID := w.client.Store.ID.String()
+	msgKey := &waCommon.MessageKey{
+		RemoteJID: proto.String(chatJID),
+		FromMe:    proto.Bool(true),
+		ID:        proto.String(messageID),
+	}
+
+	if jid.Server == types.GroupServer {
+		msgKey.Participant = proto.String(ownJID)
+	}
+
+	msg := &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Key:  msgKey,
+			Type: waE2E.ProtocolMessage_REVOKE.Enum(),
+		},
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return SendResult{}, wrapError("revoking message", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "revoked",
 	}, nil
 }
 

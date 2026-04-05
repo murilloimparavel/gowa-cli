@@ -44,11 +44,13 @@ type Daemon struct {
 	wa         *whatsapp.WaClient
 	store      *msgstore.MsgStore
 	cb         *safety.CircuitBreaker
-	privacy      *privacy.ConstraintEngine
-	autoPresence bool
-	started      time.Time
-	connStatus atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
-	cancelFunc context.CancelFunc
+	privacy         *privacy.ConstraintEngine
+	autoPresence    bool
+	autoLinkPreview bool
+	events          *EventWriter
+	started         time.Time
+	connStatus      atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
+	cancelFunc      context.CancelFunc
 }
 
 // Start spawns the daemon as a background process.
@@ -146,7 +148,8 @@ func Stop(paths *Paths) error {
 }
 
 // RunForeground runs the daemon in the foreground (called by --foreground flag).
-func RunForeground(paths *Paths, idleTimeout time.Duration) error {
+// eventFilter is a comma-separated list of event types to emit (empty = no events).
+func RunForeground(paths *Paths, idleTimeout time.Duration, eventFilter string) error {
 	// Acquire lock
 	lock, err := AcquireLock(paths.Lock)
 	if err != nil {
@@ -209,9 +212,11 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	var privacyEngine *privacy.ConstraintEngine
 	autoPresence := true
 	cfg, cfgErr := config.New()
+	autoLinkPreview := true
 	if cfgErr == nil {
 		privacyEngine = cfg.PrivacyEngine()
 		autoPresence = cfg.AutoPresence()
+		autoLinkPreview = cfg.AutoLinkPreview()
 
 		// Initialize audit hashing
 		if cfg.AuditHashRecipients() {
@@ -234,17 +239,38 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		privacyEngine = privacy.NewConstraintEngine("full", nil)
 	}
 
+	// Setup event writer
+	filterTypes := ParseEventFilter(eventFilter)
+	eventWriter := NewEventWriter(filterTypes)
+	if eventFilter != "" {
+		// Write events to stderr
+		eventWriter.AddWriter(os.Stderr)
+		// Also write to event log file
+		if eventFile, err := OpenEventLogFile(paths); err == nil {
+			defer eventFile.Close()
+			eventWriter.AddWriter(eventFile)
+		}
+	} else {
+		// Always write to event log file (for gowa daemon logs --events)
+		if eventFile, err := OpenEventLogFile(paths); err == nil {
+			defer eventFile.Close()
+			eventWriter.AddWriter(eventFile)
+		}
+	}
+
 	d := &Daemon{
-		paths:      paths,
-		lock:       lock,
-		server:     server,
-		wa:         wa,
-		store:      store,
-		cb:           cb,
-		privacy:      privacyEngine,
-		autoPresence: autoPresence,
-		started:      time.Now(),
-		cancelFunc: cancel,
+		paths:           paths,
+		lock:            lock,
+		server:          server,
+		wa:              wa,
+		store:           store,
+		cb:              cb,
+		privacy:         privacyEngine,
+		autoPresence:    autoPresence,
+		autoLinkPreview: autoLinkPreview,
+		events:          eventWriter,
+		started:         time.Now(),
+		cancelFunc:      cancel,
 	}
 	d.connStatus.Store(ConnStatusReconnecting)
 
@@ -353,6 +379,57 @@ func (d *Daemon) registerEventHandlers() {
 			"sender", evt.Info.Sender.String(),
 			"id", evt.Info.ID,
 		)
+
+		// Emit message.received event
+		d.events.Emit(EventMessageReceived, map[string]interface{}{
+			"chat":      evt.Info.Chat.String(),
+			"sender":    evt.Info.Sender.String(),
+			"id":        string(evt.Info.ID),
+			"type":      detectMsgType(evt.Message),
+			"is_group":  evt.Info.IsGroup,
+			"push_name": evt.Info.PushName,
+		})
+
+		// Handle protocol messages (edit, revoke) separately
+		if proto := evt.Message.GetProtocolMessage(); proto != nil {
+			key := proto.GetKey()
+			if key != nil {
+				chatJID := evt.Info.Chat.String()
+				switch proto.GetType() {
+				case waE2E.ProtocolMessage_MESSAGE_EDIT:
+					if edited := proto.GetEditedMessage(); edited != nil {
+						newText := extractMsgText(edited)
+						if err := d.store.UpdateMessageText(key.GetID(), chatJID, newText); err != nil {
+							slog.Error("failed to update edited message", "id", key.GetID(), "error", err)
+						}
+					}
+				case waE2E.ProtocolMessage_REVOKE:
+					if err := d.store.MarkMessageRevoked(key.GetID(), chatJID); err != nil {
+						slog.Error("failed to mark message revoked", "id", key.GetID(), "error", err)
+					}
+				}
+			}
+			return
+		}
+
+		// Handle reaction messages separately
+		if reaction := evt.Message.GetReactionMessage(); reaction != nil {
+			key := reaction.GetKey()
+			if key != nil {
+				chatJID := evt.Info.Chat.String()
+				r := &msgstore.Reaction{
+					MessageID: key.GetID(),
+					ChatJID:   chatJID,
+					SenderJID: evt.Info.Sender.String(),
+					Emoji:     reaction.GetText(),
+					Timestamp: evt.Info.Timestamp.Unix(),
+				}
+				if err := d.store.SaveReaction(r); err != nil {
+					slog.Error("failed to save reaction", "error", err)
+				}
+			}
+			return
+		}
 
 		chatJID := evt.Info.Chat.String()
 		senderJID := evt.Info.Sender.String()
@@ -521,6 +598,7 @@ func (d *Daemon) registerEventHandlers() {
 		slog.Warn("WhatsApp disconnected, will auto-reconnect")
 		d.connStatus.Store(ConnStatusReconnecting)
 		d.cb.RecordFailure()
+		d.events.Emit(EventDisconnected, nil)
 	})
 
 	// Register handlers for additional event types via underlying client
@@ -532,6 +610,7 @@ func (d *Daemon) registerEventHandlers() {
 			slog.Info("WhatsApp connected")
 			d.connStatus.Store(ConnStatusConnected)
 			d.cb.RecordSuccess()
+			d.events.Emit(EventConnected, nil)
 
 		case *events.LoggedOut:
 			slog.Error("WhatsApp logged out — session expired, need re-pair",
@@ -539,7 +618,7 @@ func (d *Daemon) registerEventHandlers() {
 				"reason", e.Reason,
 			)
 			d.connStatus.Store(ConnStatusLoggedOut)
-			// Trigger graceful shutdown
+			d.events.Emit(EventLoggedOut, map[string]interface{}{"reason": e.Reason.String()})
 			if d.cancelFunc != nil {
 				d.cancelFunc()
 			}
@@ -557,6 +636,7 @@ func (d *Daemon) registerEventHandlers() {
 				"expire", e.Expire,
 			)
 			d.connStatus.Store(ConnStatusBanned)
+			d.events.Emit(EventError, map[string]interface{}{"type": "temporary_ban", "code": e.Code, "expire": e.Expire.String()})
 
 		case *events.ClientOutdated:
 			slog.Error("WhatsApp client outdated — update required")
@@ -588,6 +668,7 @@ func (d *Daemon) registerEventHandlers() {
 				"last_success", e.LastSuccess,
 			)
 			d.connStatus.Store(ConnStatusKAFailing)
+			d.events.Emit(EventError, map[string]interface{}{"type": "keepalive_timeout", "error_count": e.ErrorCount})
 
 		case *events.KeepAliveRestored:
 			slog.Info("WhatsApp keepalive restored")
@@ -882,6 +963,7 @@ func (d *Daemon) registerHandlers() {
 			Message    string `json:"message"`
 			ReplyTo    string `json:"reply_to"`
 			NoPresence bool   `json:"no_presence"`
+			NoPreview  bool   `json:"no_preview"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
@@ -913,7 +995,31 @@ func (d *Daemon) registerHandlers() {
 			}
 		}
 
-		result, err := d.wa.SendText(ctx, p.To, p.Message, p.ReplyTo)
+		// Link preview: fetch OGP data if URL found and previews enabled
+		var preview *whatsapp.LinkPreview
+		if d.autoLinkPreview && !p.NoPreview {
+			if rawURL := whatsapp.ExtractFirstURL(p.Message); rawURL != "" {
+				// Check cache first
+				if cached, err := d.store.GetCachedPreview(rawURL); err == nil && cached != nil {
+					preview = &whatsapp.LinkPreview{
+						URL:         cached.URL,
+						Title:       cached.Title,
+						Description: cached.Description,
+						Thumbnail:   cached.Thumbnail,
+					}
+				} else {
+					// Fetch with 5s timeout
+					if fetched, err := whatsapp.FetchLinkPreview(ctx, rawURL, 5*time.Second); err == nil {
+						preview = fetched
+						_ = d.store.SavePreviewCache(rawURL, fetched.Title, fetched.Description, fetched.Thumbnail)
+					} else {
+						slog.Debug("link preview fetch failed, sending without preview", "url", rawURL, "error", err)
+					}
+				}
+			}
+		}
+
+		result, err := d.wa.SendTextWithPreview(ctx, p.To, p.Message, p.ReplyTo, preview)
 
 		// Finish presence after send
 		if d.autoPresence && !p.NoPresence {
@@ -1185,4 +1291,210 @@ func (d *Daemon) registerHandlers() {
 		return d.wa.GetGroupInfoFromLink(ctx, p.Code)
 	})
 
+	// Send voice note (PTT)
+	d.server.Register("send.voice", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			To         string `json:"to"`
+			File       string `json:"file"`
+			NoPresence bool   `json:"no_presence"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.To == "" || p.File == "" {
+			return nil, fmt.Errorf("'to' and 'file' are required")
+		}
+		if err := safety.ValidatePhone(p.To); err != nil {
+			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
+		if err := safety.ValidateFilePath(p.File); err != nil {
+			return nil, fmt.Errorf("invalid file path: %w", err)
+		}
+
+		if !d.privacy.AllowWrite(p.To) {
+			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
+		}
+
+		if err := safety.CheckAndRecordSend(statePath, p.To); err != nil {
+			return nil, err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		if d.autoPresence && !p.NoPresence {
+			if err := whatsapp.SimulatePresence(ctx, d.wa, p.To, 50); err != nil {
+				slog.Warn("presence simulation failed", "error", err)
+			}
+		}
+
+		result, err := d.wa.SendVoice(ctx, p.To, p.File)
+
+		if d.autoPresence && !p.NoPresence {
+			whatsapp.FinishPresence(ctx, d.wa, p.To)
+		}
+
+		return result, err
+	})
+
+	// Send reaction to a message
+	d.server.Register("send.reaction", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+			SenderJID string `json:"sender_jid"`
+			Emoji     string `json:"emoji"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.ChatJID == "" || p.MessageID == "" {
+			return nil, fmt.Errorf("'chat_jid' and 'message_id' are required")
+		}
+
+		// Privacy constraint check
+		if !d.privacy.AllowWrite(p.ChatJID) {
+			return nil, fmt.Errorf("send blocked: chat %s has privacy level '%s'", p.ChatJID, d.privacy.Resolve(p.ChatJID))
+		}
+
+		// Rate limit check (reactions count as sends)
+		if err := safety.CheckAndRecordSend(statePath, p.ChatJID); err != nil {
+			return nil, err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		result, err := d.wa.SendReaction(ctx, p.ChatJID, p.MessageID, p.SenderJID, p.Emoji)
+		return result, err
+	})
+
+	// Edit a sent message
+	d.server.Register("send.edit", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+			NewText   string `json:"new_text"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.ChatJID == "" || p.MessageID == "" || p.NewText == "" {
+			return nil, fmt.Errorf("'chat_jid', 'message_id', and 'new_text' are required")
+		}
+		if !d.privacy.AllowWrite(p.ChatJID) {
+			return nil, fmt.Errorf("edit blocked: chat %s has privacy level '%s'", p.ChatJID, d.privacy.Resolve(p.ChatJID))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return d.wa.EditMessage(ctx, p.ChatJID, p.MessageID, p.NewText)
+	})
+
+	// Delete (revoke for everyone) a sent message
+	d.server.Register("send.delete", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.ChatJID == "" || p.MessageID == "" {
+			return nil, fmt.Errorf("'chat_jid' and 'message_id' are required")
+		}
+		if !d.privacy.AllowWrite(p.ChatJID) {
+			return nil, fmt.Errorf("delete blocked: chat %s has privacy level '%s'", p.ChatJID, d.privacy.Resolve(p.ChatJID))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return d.wa.RevokeMessage(ctx, p.ChatJID, p.MessageID)
+	})
+
+	// check.number — verify if a phone number is on WhatsApp
+	d.server.Register("check.number", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			Phone string `json:"phone"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.Phone == "" {
+			return nil, fmt.Errorf("'phone' is required")
+		}
+		if err := safety.ValidatePhone(p.Phone); err != nil {
+			return nil, fmt.Errorf("invalid phone: %w", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		resp, err := d.wa.UnderlyingClient().IsOnWhatsApp(ctx, []string{"+" + p.Phone})
+		if err != nil {
+			return nil, fmt.Errorf("checking number: %w", err)
+		}
+		if len(resp) == 0 {
+			return map[string]interface{}{
+				"phone":         p.Phone,
+				"on_whatsapp":   false,
+				"jid":           "",
+			}, nil
+		}
+		return map[string]interface{}{
+			"phone":       p.Phone,
+			"on_whatsapp": resp[0].IsIn,
+			"jid":         resp[0].JID.String(),
+		}, nil
+	})
+
+	// daemon.context — aggregated state dump (reuses context logic)
+	d.server.Register("daemon.context", func(params json.RawMessage) (interface{}, error) {
+		result := map[string]interface{}{
+			"daemon": map[string]interface{}{
+				"running":            true,
+				"pid":                os.Getpid(),
+				"uptime_seconds":     int(time.Since(d.started).Seconds()),
+				"whatsapp_connected": d.wa.IsConnected(),
+				"connection_status":  d.connStatus.Load(),
+			},
+			"device": map[string]interface{}{
+				"connected":     d.wa.IsConnected(),
+				"logged_in":     d.wa.IsLoggedIn(),
+				"needs_pairing": d.wa.NeedsPairing(),
+			},
+		}
+
+		// Rate limit status
+		rateStatus, err := safety.GetRateStatus(filepath.Join(d.paths.ConfigDir, "state.json"))
+		if err == nil {
+			result["rate_limit"] = rateStatus
+		}
+
+		// Chat/contact/group counts
+		if chats, err := d.store.GetChats(0); err == nil {
+			result["chat_count"] = len(chats)
+		}
+		if contacts, err := d.store.GetContacts(0); err == nil {
+			result["contact_count"] = len(contacts)
+		}
+
+		return result, nil
+	})
+
+	// privacy.check — return privacy level for a JID
+	d.server.Register("privacy.check", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("'jid' is required")
+		}
+		level := d.privacy.Resolve(p.JID)
+		return map[string]interface{}{
+			"jid":         p.JID,
+			"level":       string(level),
+			"allow_read":  d.privacy.AllowRead(p.JID),
+			"allow_write": d.privacy.AllowWrite(p.JID),
+		}, nil
+	})
 }

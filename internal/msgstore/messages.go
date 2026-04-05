@@ -20,6 +20,8 @@ type Message struct {
 	IsRead    bool   `json:"is_read"`
 	ReplyTo   string `json:"reply_to,omitempty"`
 	RawJSON   string `json:"raw_json,omitempty"`
+	IsEdited  bool   `json:"is_edited,omitempty"`
+	IsRevoked bool   `json:"is_revoked,omitempty"`
 }
 
 // SaveMessage upserts a message. Idempotent via INSERT OR REPLACE on (id, chat_jid).
@@ -66,7 +68,7 @@ func (s *MsgStore) GetMessages(chatJID string, limit int, filter MessageFilter) 
 		limit = 50
 	}
 
-	query := `SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to FROM messages WHERE chat_jid = ?`
+	query := `SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to, is_edited, is_revoked FROM messages WHERE chat_jid = ?`
 	args := []interface{}{chatJID}
 
 	if filter.Before > 0 {
@@ -118,7 +120,7 @@ func (s *MsgStore) SearchMessages(query string, limit int) ([]*Message, error) {
 
 	if s.hasFTS {
 		rows, err = s.db.Query(`
-			SELECT m.id, m.chat_jid, m.sender_jid, m.timestamp, m.type, m.text, m.media_type, m.media_path, m.is_from_me, m.is_read, m.reply_to
+			SELECT m.id, m.chat_jid, m.sender_jid, m.timestamp, m.type, m.text, m.media_type, m.media_path, m.is_from_me, m.is_read, m.reply_to, m.is_edited, m.is_revoked
 			FROM messages m
 			JOIN messages_fts fts ON m.rowid = fts.rowid
 			WHERE messages_fts MATCH ?
@@ -127,7 +129,7 @@ func (s *MsgStore) SearchMessages(query string, limit int) ([]*Message, error) {
 		`, sanitizeFTS5Query(query), limit)
 	} else {
 		rows, err = s.db.Query(`
-			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to
+			SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to, is_edited, is_revoked
 			FROM messages
 			WHERE text LIKE ? ESCAPE '\'
 			ORDER BY timestamp DESC
@@ -146,13 +148,14 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 	var messages []*Message
 	for rows.Next() {
 		var msg Message
-		var isFromMe, isRead int
+		var isFromMe, isRead, isEdited, isRevoked int
 		var text, mediaType, mediaPath, replyTo sql.NullString
 
 		err := rows.Scan(
 			&msg.ID, &msg.ChatJID, &msg.SenderJID, &msg.Timestamp, &msg.Type,
 			&text, &mediaType, &mediaPath,
 			&isFromMe, &isRead, &replyTo,
+			&isEdited, &isRevoked,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scanning message row: %w", err)
@@ -164,6 +167,8 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 		msg.ReplyTo = replyTo.String
 		msg.IsFromMe = isFromMe != 0
 		msg.IsRead = isRead != 0
+		msg.IsEdited = isEdited != 0
+		msg.IsRevoked = isRevoked != 0
 
 		messages = append(messages, &msg)
 	}
@@ -175,6 +180,30 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 func escapeLike(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return r.Replace(s)
+}
+
+// UpdateMessageText updates a message's text and marks it as edited.
+func (s *MsgStore) UpdateMessageText(id, chatJID, newText string) error {
+	_, err := s.db.Exec(
+		`UPDATE messages SET text = ?, is_edited = 1 WHERE id = ? AND chat_jid = ?`,
+		newText, id, chatJID,
+	)
+	if err != nil {
+		return fmt.Errorf("updating message text: %w", err)
+	}
+	return nil
+}
+
+// MarkMessageRevoked marks a message as revoked (deleted for everyone).
+func (s *MsgStore) MarkMessageRevoked(id, chatJID string) error {
+	_, err := s.db.Exec(
+		`UPDATE messages SET is_revoked = 1, text = '' WHERE id = ? AND chat_jid = ?`,
+		id, chatJID,
+	)
+	if err != nil {
+		return fmt.Errorf("marking message revoked: %w", err)
+	}
+	return nil
 }
 
 func boolToInt(b bool) int {

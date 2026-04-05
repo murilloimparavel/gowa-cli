@@ -198,6 +198,11 @@ preview without actually sending. Supports batch sending with --to-file.`,
 			runCtx.Messenger.SetNoPresence(true)
 		}
 
+		// Pass --no-preview flag to messenger
+		if noPreview, _ := cmd.Flags().GetBool("no-preview"); noPreview && runCtx.Messenger != nil {
+			runCtx.Messenger.SetNoPreview(true)
+		}
+
 		return checkAcceptRisk(cmd)
 	},
 }
@@ -575,6 +580,232 @@ var sendFileCmd = &cobra.Command{
 	},
 }
 
+var sendReactionCmd = &cobra.Command{
+	Use:         "reaction [emoji]",
+	Short:       "Send or remove a reaction on a message",
+	Annotations: map[string]string{"gowa:write": "true"},
+	Example: `  gowa send reaction --to 5511999999999 --message-id MSG_ID "👍"
+  gowa send reaction --to 5511999999999 --message-id MSG_ID --remove`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		to, _ := cmd.Flags().GetString("to")
+		messageID, _ := cmd.Flags().GetString("message-id")
+		remove, _ := cmd.Flags().GetBool("remove")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if to == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--to flag is required",
+				Recovery: "Use --to with a phone number or JID",
+			}
+		}
+		if messageID == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--message-id flag is required",
+				Recovery: "Provide the message ID to react to",
+			}
+		}
+
+		emoji := strings.Join(args, "")
+		if !remove && emoji == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "Provide an emoji as argument or use --remove to remove a reaction",
+				Recovery: `Usage: gowa send reaction --to JID --message-id ID "👍"`,
+			}
+		}
+		if remove {
+			emoji = "" // empty emoji = remove reaction
+		}
+
+		if err := safety.ValidatePhone(to); err != nil {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  fmt.Sprintf("invalid phone: %s", err),
+				Recovery: "Use E.164 format: 5511999999999",
+			}
+		}
+
+		if dryRun {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"dry_run":    true,
+				"command":    "send reaction",
+				"to":         to,
+				"message_id": messageID,
+				"emoji":      emoji,
+				"remove":     remove,
+			})
+		}
+
+		resp, err := runCtx.DaemonClient.Call("send.reaction", map[string]interface{}{
+			"chat_jid":   to,
+			"message_id": messageID,
+			"sender_jid": "", // daemon will determine
+			"emoji":      emoji,
+		})
+		if err != nil {
+			return err
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:    "whatsapp_error",
+				Code:    5,
+				Message: resp.Error.Message,
+			}
+		}
+
+		return runCtx.Formatter.FormatSingle(resp.Result)
+	},
+}
+
+var sendVoiceCmd = &cobra.Command{
+	Use:         "voice",
+	Short:       "Send voice note (PTT)",
+	Annotations: map[string]string{"gowa:write": "true"},
+	Example: `  gowa send voice --to 5511999999999 --file audio.ogg
+  gowa send voice --to 5511999999999 --file recording.mp3`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		to, _ := cmd.Flags().GetString("to")
+		file, _ := cmd.Flags().GetString("file")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if to == "" || file == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--to and --file flags are required",
+				Recovery: "Usage: gowa send voice --to PHONE --file audio.ogg",
+			}
+		}
+
+		if err := safety.ValidatePhone(to); err != nil {
+			return &clierr.CLIError{Type: "usage_error", Code: 2, Message: fmt.Sprintf("invalid phone: %s", err), Recovery: "Use E.164 format"}
+		}
+		if err := safety.ValidateFilePath(file); err != nil {
+			return err
+		}
+		if err := safety.ValidateFileExtension(file, []string{".ogg", ".mp3", ".wav", ".m4a"}); err != nil {
+			return err
+		}
+
+		if dryRun {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"dry_run": true, "command": "send voice", "to": to, "file": file,
+			})
+		}
+
+		resp, err := runCtx.DaemonClient.Call("send.voice", map[string]interface{}{
+			"to": to, "file": file,
+		})
+		if err != nil {
+			return err
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{Type: "whatsapp_error", Code: 5, Message: resp.Error.Message}
+		}
+		return runCtx.Formatter.FormatSingle(resp.Result)
+	},
+}
+
+var sendEditCmd = &cobra.Command{
+	Use:         "edit [new text]",
+	Short:       "Edit a previously sent message",
+	Annotations: map[string]string{"gowa:write": "true"},
+	Example: `  gowa send edit --to 5511999999999 --message-id MSG_ID "corrected text"`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		to, _ := cmd.Flags().GetString("to")
+		messageID, _ := cmd.Flags().GetString("message-id")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if to == "" || messageID == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--to and --message-id flags are required",
+				Recovery: `Usage: gowa send edit --to JID --message-id ID "new text"`,
+			}
+		}
+
+		newText := strings.Join(args, " ")
+		if newText == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "new text is required",
+				Recovery: `Usage: gowa send edit --to JID --message-id ID "new text"`,
+			}
+		}
+
+		if err := safety.ValidatePhone(to); err != nil {
+			return &clierr.CLIError{Type: "usage_error", Code: 2, Message: fmt.Sprintf("invalid phone: %s", err), Recovery: "Use E.164 format"}
+		}
+
+		if dryRun {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"dry_run": true, "command": "send edit", "to": to, "message_id": messageID, "new_text": newText,
+			})
+		}
+
+		resp, err := runCtx.DaemonClient.Call("send.edit", map[string]interface{}{
+			"chat_jid": to, "message_id": messageID, "new_text": newText,
+		})
+		if err != nil {
+			return err
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{Type: "whatsapp_error", Code: 5, Message: resp.Error.Message}
+		}
+		return runCtx.Formatter.FormatSingle(resp.Result)
+	},
+}
+
+var sendDeleteCmd = &cobra.Command{
+	Use:         "delete",
+	Short:       "Delete (revoke for everyone) a previously sent message",
+	Annotations: map[string]string{"gowa:write": "true"},
+	Example: `  gowa send delete --to 5511999999999 --message-id MSG_ID`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		to, _ := cmd.Flags().GetString("to")
+		messageID, _ := cmd.Flags().GetString("message-id")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+		if to == "" || messageID == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--to and --message-id flags are required",
+				Recovery: "Usage: gowa send delete --to JID --message-id ID",
+			}
+		}
+
+		if err := safety.ValidatePhone(to); err != nil {
+			return &clierr.CLIError{Type: "usage_error", Code: 2, Message: fmt.Sprintf("invalid phone: %s", err), Recovery: "Use E.164 format"}
+		}
+
+		if dryRun {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"dry_run": true, "command": "send delete", "to": to, "message_id": messageID,
+			})
+		}
+
+		resp, err := runCtx.DaemonClient.Call("send.delete", map[string]interface{}{
+			"chat_jid": to, "message_id": messageID,
+		})
+		if err != nil {
+			return err
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{Type: "whatsapp_error", Code: 5, Message: resp.Error.Message}
+		}
+		return runCtx.Formatter.FormatSingle(resp.Result)
+	},
+}
+
 // batchColumns returns the standard column definitions for batch send results.
 func batchColumns() []output.Column {
 	return []output.Column{
@@ -594,6 +825,7 @@ func init() {
 	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendTextCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
 	sendTextCmd.Flags().String("reply", "", "Message ID to reply to")
+	sendTextCmd.Flags().Bool("no-preview", false, "Disable link preview for this send")
 
 	sendImageCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendImageCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
@@ -604,8 +836,25 @@ func init() {
 	sendFileCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")
 	sendFileCmd.Flags().String("file", "", "File path (required)")
 
+	sendReactionCmd.Flags().String("to", "", "Chat JID to send reaction in")
+	sendReactionCmd.Flags().String("message-id", "", "Message ID to react to")
+	sendReactionCmd.Flags().Bool("remove", false, "Remove reaction instead of adding")
+
+	sendEditCmd.Flags().String("to", "", "Chat JID")
+	sendEditCmd.Flags().String("message-id", "", "Message ID to edit")
+
+	sendDeleteCmd.Flags().String("to", "", "Chat JID")
+	sendDeleteCmd.Flags().String("message-id", "", "Message ID to delete")
+
+	sendVoiceCmd.Flags().String("to", "", "Recipient phone number or JID")
+	sendVoiceCmd.Flags().String("file", "", "Audio file path (.ogg, .mp3, .wav, .m4a)")
+
 	sendCmd.AddCommand(sendTextCmd)
 	sendCmd.AddCommand(sendImageCmd)
 	sendCmd.AddCommand(sendFileCmd)
+	sendCmd.AddCommand(sendVoiceCmd)
+	sendCmd.AddCommand(sendReactionCmd)
+	sendCmd.AddCommand(sendEditCmd)
+	sendCmd.AddCommand(sendDeleteCmd)
 	rootCmd.AddCommand(sendCmd)
 }
