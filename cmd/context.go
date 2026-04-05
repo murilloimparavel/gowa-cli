@@ -152,6 +152,16 @@ func buildRateLimitSection() map[string]interface{} {
 		}
 	}
 
+	// Build top_recipients list for per_recipient section
+	topRecipients := make([]map[string]interface{}, len(status.TopRecipients))
+	for i, r := range status.TopRecipients {
+		topRecipients[i] = map[string]interface{}{
+			"jid":        r.JID,
+			"hour_count": r.HourCount,
+			"day_count":  r.DayCount,
+		}
+	}
+
 	return map[string]interface{}{
 		"messages": map[string]interface{}{
 			"minute_remaining": status.MinuteRemaining,
@@ -168,6 +178,13 @@ func buildRateLimitSection() map[string]interface{} {
 			"join_day_remaining":    status.GroupJoinDayRemaining,
 			"hour_limit":           status.GroupHourLimit,
 			"day_limit":            status.GroupDayLimit,
+		},
+		"per_recipient": map[string]interface{}{
+			"unique_recipients_day":    status.UniqueRecipientsDay,
+			"unique_recipients_limit":  status.UniqueRecipientsLimit,
+			"per_recipient_hour_limit": status.PerRecipientHourLimit,
+			"per_recipient_day_limit":  status.PerRecipientDayLimit,
+			"top_recipients":           topRecipients,
 		},
 	}
 }

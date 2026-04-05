@@ -3,6 +3,7 @@ package safety
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,6 +347,218 @@ func TestCheckAndRecordGroupOp_InvalidOpType(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unknown group op type") {
 		t.Errorf("expected 'unknown group op type' in error, got: %v", err)
+	}
+}
+
+func TestCheckAndRecordSend_PerRecipientHourLimit(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+
+	recipient := "5511999990001@s.whatsapp.net"
+
+	// Pre-fill state with 5 sends to the same recipient, spaced apart to avoid
+	// global per-minute limit (3/min). Timestamps are 2 minutes apart.
+	now := time.Now().UTC()
+	recipientTimestamps := make([]string, DefaultPerRecipientLimits.PerHour)
+	globalTimestamps := make([]string, DefaultPerRecipientLimits.PerHour)
+	for i := 0; i < DefaultPerRecipientLimits.PerHour; i++ {
+		ts := now.Add(-time.Duration(i) * 2 * time.Minute).Format(time.RFC3339)
+		recipientTimestamps[i] = ts
+		globalTimestamps[i] = ts
+	}
+
+	state := &State{
+		MessagesSent: globalTimestamps,
+		Recipients:   map[string][]string{recipient: recipientTimestamps},
+	}
+	writeStateFull(t, statePath, state)
+
+	// 6th to the same recipient should fail with per-recipient limit.
+	err := CheckAndRecordSend(statePath, recipient)
+	if err == nil {
+		t.Fatal("expected per-recipient rate limit error on 6th send, got nil")
+	}
+	if !strings.Contains(err.Error(), "Per-recipient rate limit exceeded") {
+		t.Errorf("expected per-recipient error, got: %v", err)
+	}
+	assertCLIErrorCode(t, err, 6)
+
+	// Sending to a DIFFERENT recipient should still succeed (global limit is fine).
+	other := "5511999990002@s.whatsapp.net"
+	if err := CheckAndRecordSend(statePath, other); err != nil {
+		t.Fatalf("send to different recipient should succeed: %v", err)
+	}
+}
+
+func TestCheckAndRecordSend_PerRecipientDayLimit(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+
+	recipient := "5511999990003@s.whatsapp.net"
+
+	// Pre-fill state with PerDay (20) timestamps spread across 24h for this recipient,
+	// and corresponding global timestamps (well within global limits).
+	now := time.Now().UTC()
+	recipientTimestamps := make([]string, DefaultPerRecipientLimits.PerDay)
+	globalTimestamps := make([]string, DefaultPerRecipientLimits.PerDay)
+	for i := 0; i < DefaultPerRecipientLimits.PerDay; i++ {
+		// Spread across the last 23 hours so they're within the 24h window
+		offset := time.Duration(i) * 60 * time.Minute
+		ts := now.Add(-offset).Format(time.RFC3339)
+		recipientTimestamps[i] = ts
+		globalTimestamps[i] = ts
+	}
+
+	state := &State{
+		MessagesSent: globalTimestamps,
+		Recipients:   map[string][]string{recipient: recipientTimestamps},
+	}
+	writeStateFull(t, statePath, state)
+
+	// Next send to same recipient should fail (per-recipient day limit).
+	err := CheckAndRecordSend(statePath, recipient)
+	if err == nil {
+		t.Fatal("expected per-recipient day limit error, got nil")
+	}
+	if !strings.Contains(err.Error(), "Per-recipient rate limit exceeded") {
+		t.Errorf("expected per-recipient error, got: %v", err)
+	}
+	assertCLIErrorCode(t, err, 6)
+}
+
+func TestCheckAndRecordSend_UniqueRecipientsDayLimit(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+
+	// Pre-fill state with UniqueRecipientsDay (50) unique recipients.
+	// Spread timestamps across 24h to stay well under global per-minute and per-hour limits.
+	now := time.Now().UTC()
+	recipients := make(map[string][]string)
+	globalTimestamps := make([]string, 0)
+	for i := 0; i < DefaultPerRecipientLimits.UniqueRecipientsDay; i++ {
+		jid := fmt.Sprintf("55119999%05d@s.whatsapp.net", i)
+		// Spread across 20 hours (one every ~24 minutes) so global hourly limit (30) is not hit
+		ts := now.Add(-time.Duration(i) * 24 * time.Minute).Format(time.RFC3339)
+		recipients[jid] = []string{ts}
+		globalTimestamps = append(globalTimestamps, ts)
+	}
+
+	state := &State{
+		MessagesSent: globalTimestamps,
+		Recipients:   recipients,
+	}
+	writeStateFull(t, statePath, state)
+
+	// Sending to a NEW (51st) unique recipient should fail.
+	newRecipient := "5511888880000@s.whatsapp.net"
+	err := CheckAndRecordSend(statePath, newRecipient)
+	if err == nil {
+		t.Fatal("expected unique recipients limit error, got nil")
+	}
+	if !strings.Contains(err.Error(), "Unique recipients limit exceeded") {
+		t.Errorf("expected unique recipients error, got: %v", err)
+	}
+	assertCLIErrorCode(t, err, 6)
+
+	// Sending to an EXISTING recipient should still succeed (not a new unique).
+	existingRecipient := fmt.Sprintf("55119999%05d@s.whatsapp.net", 0)
+	if err := CheckAndRecordSend(statePath, existingRecipient); err != nil {
+		t.Fatalf("send to existing recipient should succeed: %v", err)
+	}
+}
+
+func TestCheckAndRecordSend_GlobalOkButPerRecipientExceeded(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+
+	recipient := "5511999990010@s.whatsapp.net"
+
+	// Pre-fill: per-recipient at hour limit (5), but global well under limits.
+	// Space timestamps 2 minutes apart to avoid global per-minute limit (3/min).
+	now := time.Now().UTC()
+	recipientTimestamps := make([]string, DefaultPerRecipientLimits.PerHour)
+	globalTimestamps := make([]string, DefaultPerRecipientLimits.PerHour)
+	for i := 0; i < DefaultPerRecipientLimits.PerHour; i++ {
+		ts := now.Add(-time.Duration(i) * 2 * time.Minute).Format(time.RFC3339)
+		recipientTimestamps[i] = ts
+		globalTimestamps[i] = ts
+	}
+
+	state := &State{
+		MessagesSent: globalTimestamps, // 5 messages — well under global 30/hr
+		Recipients:   map[string][]string{recipient: recipientTimestamps},
+	}
+	writeStateFull(t, statePath, state)
+
+	// Global limit is fine (5 < 30/hr), but per-recipient is at limit (5 = 5/hr).
+	err := CheckAndRecordSend(statePath, recipient)
+	if err == nil {
+		t.Fatal("expected per-recipient rate limit error even though global is ok")
+	}
+	if !strings.Contains(err.Error(), "Per-recipient rate limit exceeded") {
+		t.Errorf("expected per-recipient error, got: %v", err)
+	}
+	assertCLIErrorCode(t, err, 6)
+
+	// Global send (no recipient) should still work.
+	if err := CheckAndRecordSend(statePath, ""); err != nil {
+		t.Fatalf("global send without recipient should succeed: %v", err)
+	}
+}
+
+func TestGetRateStatus_IncludesPerRecipientData(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+
+	now := time.Now().UTC()
+	state := &State{
+		MessagesSent: []string{now.Format(time.RFC3339)},
+		Recipients: map[string][]string{
+			"5511999990001@s.whatsapp.net": {
+				now.Format(time.RFC3339),
+				now.Add(-30 * time.Minute).Format(time.RFC3339),
+			},
+			"5511999990002@s.whatsapp.net": {
+				now.Format(time.RFC3339),
+			},
+		},
+	}
+	writeStateFull(t, statePath, state)
+
+	status, err := GetRateStatus(statePath)
+	if err != nil {
+		t.Fatalf("GetRateStatus: %v", err)
+	}
+
+	// Per-recipient limits should be populated
+	if status.PerRecipientHourLimit != DefaultPerRecipientLimits.PerHour {
+		t.Errorf("PerRecipientHourLimit: expected %d, got %d", DefaultPerRecipientLimits.PerHour, status.PerRecipientHourLimit)
+	}
+	if status.PerRecipientDayLimit != DefaultPerRecipientLimits.PerDay {
+		t.Errorf("PerRecipientDayLimit: expected %d, got %d", DefaultPerRecipientLimits.PerDay, status.PerRecipientDayLimit)
+	}
+	if status.UniqueRecipientsLimit != DefaultPerRecipientLimits.UniqueRecipientsDay {
+		t.Errorf("UniqueRecipientsLimit: expected %d, got %d", DefaultPerRecipientLimits.UniqueRecipientsDay, status.UniqueRecipientsLimit)
+	}
+
+	// Should have 2 unique recipients
+	if status.UniqueRecipientsDay != 2 {
+		t.Errorf("UniqueRecipientsDay: expected 2, got %d", status.UniqueRecipientsDay)
+	}
+
+	// TopRecipients should have 2 entries, sorted by day count descending
+	if len(status.TopRecipients) != 2 {
+		t.Fatalf("TopRecipients: expected 2 entries, got %d", len(status.TopRecipients))
+	}
+	// First should be the one with 2 messages
+	if status.TopRecipients[0].DayCount != 2 {
+		t.Errorf("TopRecipients[0].DayCount: expected 2, got %d", status.TopRecipients[0].DayCount)
+	}
+	if status.TopRecipients[0].JID != "5511999990001@s.whatsapp.net" {
+		t.Errorf("TopRecipients[0].JID: expected 5511999990001@s.whatsapp.net, got %s", status.TopRecipients[0].JID)
+	}
+	if status.TopRecipients[1].DayCount != 1 {
+		t.Errorf("TopRecipients[1].DayCount: expected 1, got %d", status.TopRecipients[1].DayCount)
 	}
 }
 
