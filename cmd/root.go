@@ -15,6 +15,7 @@ import (
 	"github.com/murilloimparavel/gowa-cli/internal/daemon"
 	"github.com/murilloimparavel/gowa-cli/internal/output"
 	"github.com/murilloimparavel/gowa-cli/internal/service"
+	"github.com/murilloimparavel/gowa-cli/internal/whatsapp"
 )
 
 var (
@@ -64,6 +65,7 @@ Get started:
 			strings.HasPrefix(path, "gowa completion"),
 			strings.HasPrefix(path, "gowa privacy"),
 			strings.HasPrefix(path, "gowa audit"),
+			strings.HasPrefix(path, "gowa alias"),
 			path == "gowa doctor":
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
@@ -135,6 +137,9 @@ Get started:
 
 		runCtx.Config = cfg
 		runCtx.Formatter = f
+
+		// Initialize alias resolver from config
+		initAliasResolver(cfg)
 		if fieldsStr, _ := cmd.Flags().GetString("fields"); fieldsStr != "" {
 			runCtx.Fields = parseFieldsFlag(fieldsStr)
 		}
@@ -251,6 +256,26 @@ func writeJSONError(errType string, code int, message, recovery string) {
 		payload["recovery"] = recovery
 	}
 	_ = json.NewEncoder(os.Stderr).Encode(payload)
+}
+
+// initAliasResolver sets up the alias resolver from config aliases.
+// Aliases resolve before privacy constraint checks in parseJID.
+func initAliasResolver(cfg *config.Config) {
+	aliases := cfg.Aliases()
+	if len(aliases) == 0 {
+		return
+	}
+	// Build lowercase lookup for case-insensitive alias matching
+	lookup := make(map[string]string, len(aliases))
+	for name, jid := range aliases {
+		lookup[strings.ToLower(name)] = jid
+	}
+	whatsapp.SetAliasResolver(func(input string) (string, bool) {
+		if jid, ok := lookup[strings.ToLower(input)]; ok {
+			return jid, true
+		}
+		return "", false
+	})
 }
 
 func init() {

@@ -97,8 +97,8 @@
         "internal/whatsapp/jid.go",
         "internal/config/config.go"
       ],
-      "passes": false,
-      "notes": "Config: aliases: {mom: 5511999..., team: 120363...@g.us} via v.GetStringMapString(\"aliases\"). IMPORTANT: parseJID() is unexported and takes no config param. Recommend: add package-level SetAliasResolver(fn func(string)(string,bool)) called during daemon init / PersistentPreRunE. Must add cmd/root.go to filesInScope for alias resolver init after config load."
+      "passes": true,
+      "notes": "Implemented JID aliasing with SetAliasResolver pattern. Package-level alias resolver in jid.go resolves aliases before any JID parsing. Config: aliases section in config.yaml via viper GetStringMapString. CLI: alias set/list/remove subcommands. Resolver initialized in both root.go PersistentPreRunE and daemon.go RunForeground. Case-insensitive matching."
     },
     {
       "id": "W4-4",

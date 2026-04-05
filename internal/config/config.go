@@ -96,6 +96,34 @@ func (c *Config) PrivacyEngine() *privacy.ConstraintEngine {
 	return privacy.NewConstraintEngine(c.PrivacyDefault(), c.PrivacyConstraints())
 }
 
+// Aliases returns the map of alias name → JID from config.
+func (c *Config) Aliases() map[string]string {
+	return c.v.GetStringMapString("aliases")
+}
+
+// SetAlias adds or updates an alias in config.
+func (c *Config) SetAlias(name, jid string) {
+	aliases := c.Aliases()
+	if aliases == nil {
+		aliases = make(map[string]string)
+	}
+	aliases[name] = jid
+	c.v.Set("aliases", aliases)
+	c.userSet["aliases"] = true
+}
+
+// RemoveAlias removes an alias from config. Returns false if not found.
+func (c *Config) RemoveAlias(name string) bool {
+	aliases := c.Aliases()
+	if _, ok := aliases[name]; !ok {
+		return false
+	}
+	delete(aliases, name)
+	c.v.Set("aliases", aliases)
+	c.userSet["aliases"] = true
+	return true
+}
+
 func (c *Config) Set(key, value string) {
 	c.v.Set(key, value)
 	c.userSet[key] = true

@@ -70,6 +70,11 @@
 | `internal/daemon/daemon.go` | Modified | W4-2 | 5 RPC handlers: chat.archive, chat.pin, chat.mute, chat.mark-read |
 | `internal/msgstore/export.go` | Modified | W4-2 | GetLastMessage helper for archive/mark-read context |
 | `cmd/chat.go` | Modified | W4-2 | 7 subcommands: archive, unarchive, pin, unpin, mute, unmute, mark-read + chat list columns |
+| `cmd/alias.go` | Created | W4-3 | alias set/list/remove subcommands |
+| `internal/whatsapp/jid.go` | Modified | W4-3 | SetAliasResolver + alias resolution in parseJID |
+| `internal/config/config.go` | Modified | W4-3 | Aliases(), SetAlias(), RemoveAlias() methods |
+| `cmd/root.go` | Modified | W4-3 | initAliasResolver() + alias bypass in PersistentPreRunE |
+| `internal/daemon/daemon.go` | Modified | W4-3 | Alias resolver initialization in RunForeground |
 
 ---
 
@@ -147,6 +152,38 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-3: JID Aliasing System — named shortcuts for JIDs
+
+**Status:** ✅ Complete
+
+### What was implemented
+- Package-level `SetAliasResolver(fn)` in jid.go — aliases resolve before any JID parsing
+- Config support: `aliases` section in config.yaml via `Aliases()`, `SetAlias()`, `RemoveAlias()`
+- CLI: `gowa alias set <name> <jid>`, `gowa alias list`, `gowa alias remove <name>`
+- Resolver initialized in both root.go (CLI path) and daemon.go (daemon path)
+- Case-insensitive alias matching via lowercase lookup map
+- Alias commands bypass daemon (config-only operations)
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `cmd/alias.go` | Created | set/list/remove subcommands |
+| `internal/whatsapp/jid.go` | Modified | SetAliasResolver + alias resolution in parseJID |
+| `internal/config/config.go` | Modified | Aliases(), SetAlias(), RemoveAlias() |
+| `cmd/root.go` | Modified | initAliasResolver, alias in bypass list |
+| `internal/daemon/daemon.go` | Modified | Alias resolver init |
+
+### Learnings
+- **Pattern:** SetAliasResolver is package-level, not instance-level — works because daemon is single process
+- **Pattern:** Aliases bypass daemon — only need config.New(), no RPC
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-2: Chat State Management — archive, pin, mute, mark-read

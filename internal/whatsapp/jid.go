@@ -12,11 +12,29 @@ import (
 
 var phoneRegex = regexp.MustCompile(`^\d{7,15}$`)
 
-// parseJID converts a phone number (5511999999999) or JID string (5511999999999@s.whatsapp.net)
-// to a types.JID. Returns a CLIError on invalid input.
+// aliasResolver is a package-level function that resolves alias names to JID strings.
+// Set via SetAliasResolver during init. If nil or returns false, no alias resolution occurs.
+var aliasResolver func(string) (string, bool)
+
+// SetAliasResolver sets the global alias resolver function.
+// Called during daemon init or PersistentPreRunE after config is loaded.
+func SetAliasResolver(fn func(string) (string, bool)) {
+	aliasResolver = fn
+}
+
+// parseJID converts a phone number (5511999999999), JID string (5511999999999@s.whatsapp.net),
+// or alias name to a types.JID. Aliases are resolved before any other parsing.
+// Returns a CLIError on invalid input.
 func parseJID(input string) (types.JID, error) {
 	input = strings.TrimSpace(input)
 	input = strings.TrimPrefix(input, "+")
+
+	// Resolve alias before any parsing
+	if aliasResolver != nil {
+		if resolved, ok := aliasResolver(input); ok {
+			input = resolved
+		}
+	}
 	if input == "" {
 		return types.JID{}, &clierr.CLIError{
 			Type:     "usage_error",

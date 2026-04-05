@@ -228,6 +228,21 @@ func RunForeground(paths *Paths, idleTimeout time.Duration, eventFilter string) 
 			}
 		}
 
+		// Initialize alias resolver
+		aliases := cfg.Aliases()
+		if len(aliases) > 0 {
+			lookup := make(map[string]string, len(aliases))
+			for name, jid := range aliases {
+				lookup[strings.ToLower(name)] = jid
+			}
+			whatsapp.SetAliasResolver(func(input string) (string, bool) {
+				if jid, ok := lookup[strings.ToLower(input)]; ok {
+					return jid, true
+				}
+				return "", false
+			})
+		}
+
 		// Enforce audit retention
 		auditPath := safety.DefaultAuditPath()
 		if removed, err := safety.EnforceRetention(auditPath, cfg.AuditRetentionDays()); err != nil {
