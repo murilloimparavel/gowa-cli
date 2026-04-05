@@ -224,8 +224,8 @@
         "internal/daemon/server.go",
         "internal/daemon/daemon.go"
       ],
-      "passes": false,
-      "notes": "VERIFIED in pinned whatsmeow: GetSubscribedNewsletters(ctx), FollowNewsletter(ctx, jid), UnfollowNewsletter(ctx, jid), GetNewsletterMessages(ctx, jid, params), GetNewsletterInfoWithInvite(ctx, key). IMPORTANT: 'subscribe <invite-link>' requires TWO steps: (1) GetNewsletterInfoWithInvite(ctx, key) to resolve JID, (2) FollowNewsletter(ctx, jid). 'channel messages' uses GetNewsletterMessages(). Newsletter JIDs: @newsletter suffix. No competitor CLI supports channels — unique differentiator."
+      "passes": true,
+      "notes": "Implemented channel/newsletter support with 4 wrapper methods: GetSubscribedChannels, GetChannelMessages, SubscribeChannel (2-step: GetNewsletterInfoWithInvite→FollowNewsletter), UnsubscribeChannel. 4 daemon RPC methods: channel.list, channel.messages, channel.subscribe, channel.unsubscribe. CLI: channel list|messages|subscribe|unsubscribe. Message text extracted from proto for text/image/video/document types."
     },
     {
       "id": "W4-9",

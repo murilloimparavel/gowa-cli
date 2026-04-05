@@ -1562,6 +1562,65 @@ func (d *Daemon) registerHandlers() {
 		return d.wa.GetGroupInfoFromLink(ctx, p.Code)
 	})
 
+	// Channel/Newsletter operations
+	d.server.Register("channel.list", func(params json.RawMessage) (interface{}, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.wa.GetSubscribedChannels(ctx)
+	})
+
+	d.server.Register("channel.messages", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID   string `json:"jid"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		if p.Limit <= 0 {
+			p.Limit = 25
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return d.wa.GetChannelMessages(ctx, p.JID, p.Limit)
+	})
+
+	d.server.Register("channel.subscribe", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			InviteLink string `json:"invite_link"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.InviteLink == "" {
+			return nil, fmt.Errorf("invite_link is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return d.wa.SubscribeChannel(ctx, p.InviteLink)
+	})
+
+	d.server.Register("channel.unsubscribe", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.wa.UnsubscribeChannel(ctx, p.JID); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "unsubscribed", "jid": p.JID}, nil
+	})
+
 	// Send voice note (PTT)
 	d.server.Register("send.voice", func(params json.RawMessage) (interface{}, error) {
 		var p struct {

@@ -79,6 +79,9 @@
 | `internal/daemon/daemon.go` | Modified | W4-6 | send.forward RPC handler + proto serialization in event handler |
 | `internal/msgstore/export.go` | Modified | W4-6 | GetMessageByID, GetMessageRawJSON |
 | `cmd/send.go` | Modified | W4-6 | send forward subcommand |
+| `internal/whatsapp/newsletter.go` | Created | W4-8 | GetSubscribedChannels, GetChannelMessages, SubscribeChannel, UnsubscribeChannel |
+| `internal/daemon/daemon.go` | Modified | W4-8 | 4 RPC handlers: channel.list, channel.messages, channel.subscribe, channel.unsubscribe |
+| `cmd/channel.go` | Created | W4-8 | channel list|messages|subscribe|unsubscribe subcommands |
 
 ---
 
@@ -156,6 +159,32 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-8: WhatsApp Channels/Newsletter Support
+
+**Status:** ✅ Complete
+
+### What was implemented
+- 4 wrapper methods in `internal/whatsapp/newsletter.go`: GetSubscribedChannels, GetChannelMessages, SubscribeChannel, UnsubscribeChannel
+- SubscribeChannel implements 2-step flow: GetNewsletterInfoWithInvite → FollowNewsletter
+- Channel messages extract text from proto (Conversation, ExtendedText, Image caption, Video caption, Document title)
+- 4 daemon RPC methods: channel.list, channel.messages, channel.subscribe, channel.unsubscribe
+- CLI: `gowa channel list|messages|subscribe|unsubscribe`
+- subscribe accepts both full URLs and bare invite codes
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/newsletter.go` | Created | Channel wrapper methods |
+| `internal/daemon/daemon.go` | Modified | 4 channel RPC handlers |
+| `cmd/channel.go` | Created | 4 channel subcommands |
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-6: Message Forwarding — forward any message type between chats
