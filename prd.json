@@ -72,8 +72,8 @@
         "internal/daemon/server.go",
         "internal/msgstore/chats.go"
       ],
-      "passes": false,
-      "notes": "VERIFIED in pinned whatsmeow: appstate.BuildMute(target, mute, duration), appstate.BuildArchive(target, archive, lastMsgTimestamp, lastMsgKey), appstate.BuildPin(target, pin) all exist. client.SendAppState(ctx, patch) at appstate.go:495. IMPORTANT: BuildArchive requires lastMessageTimestamp and lastMessageKey — fetch last message from msgstore to provide these. MarkRead signature: client.MarkRead(ctx, ids, timestamp, chat, sender) — includes context.Context as first param. NOTE: existing 'chat read' subcommand may conflict with new 'chat mark-read' — either rename existing or add mark-read as alias."
+      "passes": true,
+      "notes": "Implemented all chat state mutations via whatsmeow appstate. Archive/unarchive uses BuildArchive with lastMsg from msgstore. Pin/unpin uses BuildPin. Mute/unmute uses BuildMute with Go duration. Mark-read uses MarkRead receipts + BuildMarkChatAsRead app state sync. All operations update local msgstore for consistency. chat list now shows archived/pinned/muted_until columns. Existing 'chat read' kept for local-only read, new 'chat mark-read' syncs across devices."
     },
     {
       "id": "W4-3",

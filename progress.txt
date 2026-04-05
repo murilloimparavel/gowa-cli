@@ -35,7 +35,9 @@
 - W4-10: RequestHistorySyncOnDemand() does NOT exist — use reconnection pattern
 - W4-6, W4-7, W4-9 share prereq: daemon must store raw_json proto in msgstore
 - parseJID() is unexported — add SetAliasResolver for W4-3
-- appstate.BuildArchive requires lastMsgTimestamp + lastMsgKey params
+- appstate.BuildArchive requires lastMsgTimestamp + lastMsgKey params (use GetLastMessage)
+- appstate mutations: Build*() returns PatchInfo → client.SendAppState(ctx, patch)
+- Chat state write commands need `gowa:write` annotation for read-only enforcement
 
 ### Key Files
 | File | Purpose |
@@ -64,6 +66,10 @@
 | `internal/msgstore/export.go` | Created | W4-5 | GetMessagesAsc, CountMessages, GetChatJIDs, GetChatByJID, GetContactName |
 | `internal/daemon/daemon.go` | Modified | W4-5 | 4 new RPC handlers: chat.export, chat.export.count, chat.export.info, chat.export.resolve-name |
 | `cmd/chat.go` | Modified | W4-5 | export + export-all subcommands, streaming pagination, markdown writer |
+| `internal/whatsapp/client.go` | Modified | W4-2 | ArchiveChat, PinChat, MuteChat, MarkChatRead methods via appstate |
+| `internal/daemon/daemon.go` | Modified | W4-2 | 5 RPC handlers: chat.archive, chat.pin, chat.mute, chat.mark-read |
+| `internal/msgstore/export.go` | Modified | W4-2 | GetLastMessage helper for archive/mark-read context |
+| `cmd/chat.go` | Modified | W4-2 | 7 subcommands: archive, unarchive, pin, unpin, mute, unmute, mark-read + chat list columns |
 
 ---
 
@@ -140,6 +146,39 @@
 - [x] vet passes
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
+---
+
+---
+## 2026-04-05 - W4-2: Chat State Management — archive, pin, mute, mark-read
+
+**Status:** ✅ Complete
+
+### What was implemented
+- 4 new WaClient methods: ArchiveChat, PinChat, MuteChat, MarkChatRead (all via whatsmeow appstate mutations)
+- 5 daemon RPC handlers: chat.archive, chat.pin, chat.mute, chat.mark-read (all update local msgstore after mutation)
+- 7 new CLI subcommands: archive, unarchive, pin, unpin, mute (with --duration), unmute, mark-read
+- chat list now shows ARCHIVED, PINNED, MUTED columns
+- mark-read sends both read receipts (MarkRead) and app state sync (BuildMarkChatAsRead) for cross-device sync
+- Archive auto-unpins (WhatsApp behavior) — reflected in local store update
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/client.go` | Modified | 4 new methods + appstate import |
+| `internal/daemon/daemon.go` | Modified | 5 new RPC handlers for chat state |
+| `internal/msgstore/export.go` | Modified | GetLastMessage helper |
+| `cmd/chat.go` | Modified | 7 subcommands + chatStateAction helper + list columns |
+
+### Learnings
+- **Pattern:** appstate.Build* returns PatchInfo, then client.SendAppState(ctx, patch) sends it
+- **Pattern:** BuildArchive auto-unpins when archiving — must update both fields in local store
+- **Pattern:** MarkRead needs both receipt (MarkRead) and app state (BuildMarkChatAsRead) for full sync
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 ---
 
 *Last Updated: 2026-04-05*

@@ -65,8 +65,11 @@ var chatListCmd = &cobra.Command{
 		return runCtx.Formatter.Format(chats, []output.Column{
 			{Name: "JID", Field: "jid"},
 			{Name: "NAME", Field: "name"},
-			{Name: "LAST MESSAGE", Field: "last_message"},
+			{Name: "LAST MESSAGE", Field: "last_msg_preview"},
 			{Name: "UNREAD", Field: "unread_count"},
+			{Name: "ARCHIVED", Field: "archived"},
+			{Name: "PINNED", Field: "pinned"},
+			{Name: "MUTED", Field: "muted_until"},
 		})
 	},
 }
@@ -260,6 +263,122 @@ var chatSearchCmd = &cobra.Command{
 			{Name: "TIME", Field: "timestamp"},
 		})
 	},
+}
+
+var chatArchiveCmd = &cobra.Command{
+	Use:   "archive <jid>",
+	Short: "Archive a chat",
+	Args:  cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.archive", args[0], map[string]interface{}{"archive": true})
+	},
+}
+
+var chatUnarchiveCmd = &cobra.Command{
+	Use:   "unarchive <jid>",
+	Short: "Unarchive a chat",
+	Args:  cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.archive", args[0], map[string]interface{}{"archive": false})
+	},
+}
+
+var chatPinCmd = &cobra.Command{
+	Use:   "pin <jid>",
+	Short: "Pin a chat",
+	Args:  cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.pin", args[0], map[string]interface{}{"pin": true})
+	},
+}
+
+var chatUnpinCmd = &cobra.Command{
+	Use:   "unpin <jid>",
+	Short: "Unpin a chat",
+	Args:  cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.pin", args[0], map[string]interface{}{"pin": false})
+	},
+}
+
+var chatMuteCmd = &cobra.Command{
+	Use:   "mute <jid>",
+	Short: "Mute a chat",
+	Example: `  gowa chat mute 5511999999999 --duration 8h
+  gowa chat mute GROUP_JID --duration 24h
+  gowa chat mute 5511999999999  # mute forever`,
+	Args: cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		duration, _ := cmd.Flags().GetString("duration")
+		params := map[string]interface{}{"mute": true}
+		if duration != "" {
+			params["duration"] = duration
+		}
+		return chatStateAction("chat.mute", args[0], params)
+	},
+}
+
+var chatUnmuteCmd = &cobra.Command{
+	Use:   "unmute <jid>",
+	Short: "Unmute a chat",
+	Args:  cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.mute", args[0], map[string]interface{}{"mute": false})
+	},
+}
+
+var chatMarkReadCmd = &cobra.Command{
+	Use:   "mark-read <jid>",
+	Short: "Mark a chat as read (syncs across devices)",
+	Long: `Mark a chat as read on WhatsApp servers via app state mutation.
+Unlike 'chat read' which only updates local state, 'mark-read' sends
+read receipts and syncs the read status across all linked devices.`,
+	Args: cobra.ExactArgs(1),
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return chatStateAction("chat.mark-read", args[0], nil)
+	},
+}
+
+// chatStateAction is a helper for chat state mutation commands.
+func chatStateAction(method, jid string, extraParams map[string]interface{}) error {
+	params := map[string]interface{}{"jid": jid}
+	for k, v := range extraParams {
+		params[k] = v
+	}
+
+	resp, err := runCtx.DaemonClient.Call(method, params)
+	if err != nil {
+		return &clierr.CLIError{
+			Type:     "daemon_error",
+			Code:     5,
+			Message:  fmt.Sprintf("Failed to execute %s: %s", method, err),
+			Recovery: "Check daemon status with 'gowa daemon status'",
+			Original: err,
+		}
+	}
+	if resp.Error != nil {
+		return &clierr.CLIError{
+			Type:     "daemon_error",
+			Code:     5,
+			Message:  resp.Error.Message,
+			Recovery: "Check daemon logs with 'gowa daemon logs'",
+		}
+	}
+
+	data, _ := json.Marshal(resp.Result)
+	var result map[string]interface{}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return fmt.Errorf("parsing result: %w", err)
+	}
+
+	return runCtx.Formatter.FormatSingle(result)
 }
 
 var chatExportCmd = &cobra.Command{
@@ -635,6 +754,8 @@ func init() {
 
 	chatSearchCmd.Flags().Int("limit", 50, "Maximum number of results")
 
+	chatMuteCmd.Flags().String("duration", "", "Mute duration (e.g., 8h, 24h, 7d)")
+
 	chatExportCmd.Flags().String("format", "jsonl", "Export format: jsonl, json, csv, md")
 	chatExportCmd.Flags().String("since", "", "Start date (RFC3339)")
 	chatExportCmd.Flags().String("until", "", "End date (RFC3339)")
@@ -648,6 +769,13 @@ func init() {
 	chatCmd.AddCommand(chatUnreadCmd)
 	chatCmd.AddCommand(chatReadCmd)
 	chatCmd.AddCommand(chatSearchCmd)
+	chatCmd.AddCommand(chatArchiveCmd)
+	chatCmd.AddCommand(chatUnarchiveCmd)
+	chatCmd.AddCommand(chatPinCmd)
+	chatCmd.AddCommand(chatUnpinCmd)
+	chatCmd.AddCommand(chatMuteCmd)
+	chatCmd.AddCommand(chatUnmuteCmd)
+	chatCmd.AddCommand(chatMarkReadCmd)
 	chatCmd.AddCommand(chatExportCmd)
 	chatCmd.AddCommand(chatExportAllCmd)
 	rootCmd.AddCommand(chatCmd)

@@ -881,6 +881,143 @@ func (d *Daemon) registerHandlers() {
 		return map[string]string{"status": "ok"}, d.store.MarkChatRead(p.JID)
 	})
 
+	// Chat state management (app state mutations via WhatsApp)
+	d.server.Register("chat.archive", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID     string `json:"jid"`
+			Archive bool   `json:"archive"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		// Get last message for archive context
+		var lastMsgTs int64
+		var lastMsgID string
+		if lastMsg, err := d.store.GetLastMessage(p.JID); err == nil && lastMsg != nil {
+			lastMsgTs = lastMsg.Timestamp
+			lastMsgID = lastMsg.ID
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.wa.ArchiveChat(ctx, p.JID, p.Archive, lastMsgTs, lastMsgID); err != nil {
+			return nil, fmt.Errorf("archive operation failed: %w", err)
+		}
+		// Update local store
+		if chat, err := d.store.GetChatByJID(p.JID); err == nil && chat != nil {
+			chat.Archived = p.Archive
+			if p.Archive {
+				chat.Pinned = false // WhatsApp auto-unpins on archive
+			}
+			_ = d.store.UpsertChat(chat)
+		}
+		action := "archived"
+		if !p.Archive {
+			action = "unarchived"
+		}
+		return map[string]string{"status": action, "jid": p.JID}, nil
+	})
+
+	d.server.Register("chat.pin", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+			Pin bool   `json:"pin"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.wa.PinChat(ctx, p.JID, p.Pin); err != nil {
+			return nil, fmt.Errorf("pin operation failed: %w", err)
+		}
+		// Update local store
+		if chat, err := d.store.GetChatByJID(p.JID); err == nil && chat != nil {
+			chat.Pinned = p.Pin
+			_ = d.store.UpsertChat(chat)
+		}
+		action := "pinned"
+		if !p.Pin {
+			action = "unpinned"
+		}
+		return map[string]string{"status": action, "jid": p.JID}, nil
+	})
+
+	d.server.Register("chat.mute", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID      string `json:"jid"`
+			Mute     bool   `json:"mute"`
+			Duration string `json:"duration"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		var duration time.Duration
+		if p.Duration != "" {
+			var err error
+			duration, err = time.ParseDuration(p.Duration)
+			if err != nil {
+				return nil, fmt.Errorf("invalid duration format: %w", err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.wa.MuteChat(ctx, p.JID, p.Mute, duration); err != nil {
+			return nil, fmt.Errorf("mute operation failed: %w", err)
+		}
+		// Update local store
+		if chat, err := d.store.GetChatByJID(p.JID); err == nil && chat != nil {
+			if p.Mute && duration > 0 {
+				chat.MutedUntil = time.Now().Add(duration).Unix()
+			} else if p.Mute {
+				chat.MutedUntil = -1 // muted forever
+			} else {
+				chat.MutedUntil = 0
+			}
+			_ = d.store.UpsertChat(chat)
+		}
+		action := "muted"
+		if !p.Mute {
+			action = "unmuted"
+		}
+		return map[string]string{"status": action, "jid": p.JID}, nil
+	})
+
+	d.server.Register("chat.mark-read", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		// Get last message for read context
+		var msgIDs []string
+		var lastMsgTs int64
+		if lastMsg, err := d.store.GetLastMessage(p.JID); err == nil && lastMsg != nil {
+			msgIDs = []string{lastMsg.ID}
+			lastMsgTs = lastMsg.Timestamp
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.wa.MarkChatRead(ctx, p.JID, msgIDs, lastMsgTs); err != nil {
+			return nil, fmt.Errorf("mark-read failed: %w", err)
+		}
+		// Update local store
+		_ = d.store.MarkChatRead(p.JID)
+		return map[string]string{"status": "read", "jid": p.JID}, nil
+	})
+
 	d.server.Register("chat.search", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
 			Query string `json:"query"`

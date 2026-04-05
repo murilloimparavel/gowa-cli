@@ -117,6 +117,18 @@ func (s *MsgStore) GetChatByJID(jid string) (*Chat, error) {
 	return &chat, nil
 }
 
+// GetLastMessage returns the most recent message in a chat, or nil if empty.
+func (s *MsgStore) GetLastMessage(chatJID string) (*Message, error) {
+	msgs, err := s.GetMessages(chatJID, 1, MessageFilter{})
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 {
+		return nil, nil
+	}
+	return msgs[0], nil
+}
+
 // GetContactName resolves the display name for a JID.
 // Returns push_name, full_name, business_name, or the JID itself as fallback.
 func (s *MsgStore) GetContactName(jid string) string {

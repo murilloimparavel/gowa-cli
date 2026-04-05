@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/murilloimparavel/gowa-cli/internal/clierr"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -623,6 +625,84 @@ func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 			})
 		}
 	})
+}
+
+// ArchiveChat archives or unarchives a chat via app state mutation.
+// lastMsgTimestamp and lastMsgKey are used by WhatsApp to track the archive point.
+func (w *WaClient) ArchiveChat(ctx context.Context, chatJID string, archive bool, lastMsgTimestamp int64, lastMsgID string) error {
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return err
+	}
+
+	var msgTime time.Time
+	if lastMsgTimestamp > 0 {
+		msgTime = time.Unix(lastMsgTimestamp, 0)
+	}
+
+	var msgKey *waCommon.MessageKey
+	if lastMsgID != "" {
+		msgKey = &waCommon.MessageKey{
+			RemoteJID: proto.String(chatJID),
+			ID:        proto.String(lastMsgID),
+		}
+	}
+
+	patch := appstate.BuildArchive(jid, archive, msgTime, msgKey)
+	return w.client.SendAppState(ctx, patch)
+}
+
+// PinChat pins or unpins a chat via app state mutation.
+func (w *WaClient) PinChat(ctx context.Context, chatJID string, pin bool) error {
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	patch := appstate.BuildPin(jid, pin)
+	return w.client.SendAppState(ctx, patch)
+}
+
+// MuteChat mutes or unmutes a chat via app state mutation.
+// duration of 0 means mute forever. For unmute, pass mute=false.
+func (w *WaClient) MuteChat(ctx context.Context, chatJID string, mute bool, duration time.Duration) error {
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	patch := appstate.BuildMute(jid, mute, duration)
+	return w.client.SendAppState(ctx, patch)
+}
+
+// MarkChatRead marks a chat as read on WhatsApp servers via app state mutation.
+// Also sends read receipts for the specified message IDs.
+func (w *WaClient) MarkChatRead(ctx context.Context, chatJID string, messageIDs []string, lastMsgTimestamp int64) error {
+	jid, err := parseJID(chatJID)
+	if err != nil {
+		return err
+	}
+
+	// Send read receipts for specific messages
+	if len(messageIDs) > 0 {
+		msgIDs := make([]types.MessageID, len(messageIDs))
+		for i, id := range messageIDs {
+			msgIDs[i] = types.MessageID(id)
+		}
+		var msgTime time.Time
+		if lastMsgTimestamp > 0 {
+			msgTime = time.Unix(lastMsgTimestamp, 0)
+		}
+		if err := w.client.MarkRead(ctx, msgIDs, msgTime, jid, types.EmptyJID); err != nil {
+			return wrapError("marking messages read", err)
+		}
+	}
+
+	// Also update app state to sync across devices
+	var msgTime time.Time
+	if lastMsgTimestamp > 0 {
+		msgTime = time.Unix(lastMsgTimestamp, 0)
+	}
+	patch := appstate.BuildMarkChatAsRead(jid, true, msgTime, nil)
+	return w.client.SendAppState(ctx, patch)
 }
 
 // Logout sends the WhatsApp unlink IQ to the server, disconnecting this
