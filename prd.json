@@ -151,8 +151,8 @@
         "cmd/chat.go",
         "internal/msgstore/export.go"
       ],
-      "passes": false,
-      "notes": "DEPENDS ON W4-4 (multi-format output — JSONL/CSV formatters needed). Streaming: cursor pagination using MessageFilter.Before timestamp (already exists in msgstore). Do NOT load all messages into memory. Markdown format is standalone writer in export.go, NOT a Formatter interface implementation. Privacy filtering for export-all requires W2-2; if not implemented, skip privacy filtering or make it conditional. Add internal/msgstore/messages.go to filesInScope — may need streaming query method."
+      "passes": true,
+      "notes": "Implemented streaming chat export with cursor-based pagination (500 msg batches, ASC order). Formats: jsonl, json, csv, md. Markdown includes sender name resolution via contacts store. export-all iterates all privacy-filtered chats. Metadata header with chat name, export timestamp, message count. Daemon RPC: chat.export (paginated ASC), chat.export.count, chat.export.info, chat.export.resolve-name. New msgstore methods: GetMessagesAsc, CountMessages, GetChatJIDs, GetChatByJID, GetContactName."
     },
     {
       "id": "W4-6",

@@ -906,6 +906,117 @@ func (d *Daemon) registerHandlers() {
 		return filtered, nil
 	})
 
+	// Export operations (streaming via cursor pagination)
+	d.server.Register("chat.export", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID   string `json:"jid"`
+			Limit int    `json:"limit"`
+			After int64  `json:"after"`
+			Since string `json:"since"`
+			Until string `json:"until"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		if !d.privacy.AllowRead(p.JID) {
+			return nil, fmt.Errorf("access denied: chat %s is restricted by privacy constraints", p.JID)
+		}
+
+		filter := msgstore.MessageFilter{
+			After: p.After,
+		}
+		if p.Since != "" {
+			t, err := time.Parse(time.RFC3339, p.Since)
+			if err != nil {
+				return nil, fmt.Errorf("invalid since format (use RFC3339): %w", err)
+			}
+			if filter.After == 0 || t.Unix() > filter.After {
+				filter.After = t.Unix()
+			}
+		}
+		if p.Until != "" {
+			t, err := time.Parse(time.RFC3339, p.Until)
+			if err != nil {
+				return nil, fmt.Errorf("invalid until format (use RFC3339): %w", err)
+			}
+			filter.Until = t.Unix()
+		}
+
+		return d.store.GetMessagesAsc(p.JID, p.Limit, filter)
+	})
+
+	d.server.Register("chat.export.count", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID   string `json:"jid"`
+			Since string `json:"since"`
+			Until string `json:"until"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		if !d.privacy.AllowRead(p.JID) {
+			return nil, fmt.Errorf("access denied: chat %s is restricted by privacy constraints", p.JID)
+		}
+
+		filter := msgstore.MessageFilter{}
+		if p.Since != "" {
+			t, err := time.Parse(time.RFC3339, p.Since)
+			if err != nil {
+				return nil, fmt.Errorf("invalid since format (use RFC3339): %w", err)
+			}
+			filter.After = t.Unix()
+		}
+		if p.Until != "" {
+			t, err := time.Parse(time.RFC3339, p.Until)
+			if err != nil {
+				return nil, fmt.Errorf("invalid until format (use RFC3339): %w", err)
+			}
+			filter.Until = t.Unix()
+		}
+
+		count, err := d.store.CountMessages(p.JID, filter)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]interface{}{"count": count}, nil
+	})
+
+	d.server.Register("chat.export.info", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("jid is required")
+		}
+		chat, err := d.store.GetChatByJID(p.JID)
+		if err != nil {
+			return nil, err
+		}
+		if chat == nil {
+			return nil, fmt.Errorf("chat not found: %s", p.JID)
+		}
+		return chat, nil
+	})
+
+	d.server.Register("chat.export.resolve-name", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		return map[string]string{"name": d.store.GetContactName(p.JID)}, nil
+	})
+
 	// Contact operations
 	d.server.Register("contact.list", func(params json.RawMessage) (interface{}, error) {
 		var p struct {

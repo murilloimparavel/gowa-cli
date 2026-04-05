@@ -1,0 +1,140 @@
+package msgstore
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// GetMessagesAsc returns messages for a chat in chronological order (ASC).
+// Used for export where chronological ordering is needed.
+// Supports cursor pagination via filter.After (set to last message timestamp to get next page).
+func (s *MsgStore) GetMessagesAsc(chatJID string, limit int, filter MessageFilter) ([]*Message, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+
+	query := `SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to, is_edited, is_revoked FROM messages WHERE chat_jid = ?`
+	args := []interface{}{chatJID}
+
+	if filter.After > 0 {
+		query += ` AND timestamp > ?`
+		args = append(args, filter.After)
+	}
+	if filter.Until > 0 {
+		query += ` AND timestamp <= ?`
+		args = append(args, filter.Until)
+	}
+	if filter.Search != "" {
+		query += ` AND text LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(filter.Search)+"%")
+	}
+
+	query += ` ORDER BY timestamp ASC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying messages for export: %w", err)
+	}
+	defer rows.Close()
+
+	return scanMessages(rows)
+}
+
+// CountMessages returns the total number of messages matching the filter for a chat.
+// Used for export metadata headers.
+func (s *MsgStore) CountMessages(chatJID string, filter MessageFilter) (int64, error) {
+	query := `SELECT COUNT(*) FROM messages WHERE chat_jid = ?`
+	args := []interface{}{chatJID}
+
+	if filter.After > 0 {
+		query += ` AND timestamp > ?`
+		args = append(args, filter.After)
+	}
+	if filter.Until > 0 {
+		query += ` AND timestamp <= ?`
+		args = append(args, filter.Until)
+	}
+
+	var count int64
+	err := s.db.QueryRow(query, args...).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("counting messages: %w", err)
+	}
+	return count, nil
+}
+
+// GetChatJIDs returns all chat JIDs ordered by last message timestamp DESC.
+// Used for export-all to iterate over all chats.
+func (s *MsgStore) GetChatJIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT jid FROM chats ORDER BY last_msg_timestamp DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("querying chat JIDs: %w", err)
+	}
+	defer rows.Close()
+
+	var jids []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, fmt.Errorf("scanning chat JID: %w", err)
+		}
+		jids = append(jids, jid)
+	}
+	return jids, rows.Err()
+}
+
+// GetChatByJID returns a single chat by JID, or nil if not found.
+func (s *MsgStore) GetChatByJID(jid string) (*Chat, error) {
+	var chat Chat
+	var isGroup, archived, pinned int
+	var name, lastMsgPreview sql.NullString
+	var lastMsgTs, mutedUntil sql.NullInt64
+
+	err := s.db.QueryRow(`
+		SELECT jid, name, is_group, last_msg_timestamp, last_msg_preview, unread_count, archived, pinned, muted_until
+		FROM chats WHERE jid = ?
+	`, jid).Scan(
+		&chat.JID, &name, &isGroup,
+		&lastMsgTs, &lastMsgPreview,
+		&chat.UnreadCount, &archived, &pinned, &mutedUntil,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("getting chat by JID: %w", err)
+	}
+
+	chat.Name = name.String
+	chat.IsGroup = isGroup != 0
+	chat.LastMsgTimestamp = lastMsgTs.Int64
+	chat.LastMsgPreview = lastMsgPreview.String
+	chat.Archived = archived != 0
+	chat.Pinned = pinned != 0
+	chat.MutedUntil = mutedUntil.Int64
+
+	return &chat, nil
+}
+
+// GetContactName resolves the display name for a JID.
+// Returns push_name, full_name, business_name, or the JID itself as fallback.
+func (s *MsgStore) GetContactName(jid string) string {
+	var pushName, fullName, businessName sql.NullString
+	err := s.db.QueryRow(
+		`SELECT push_name, full_name, business_name FROM contacts WHERE jid = ?`, jid,
+	).Scan(&pushName, &fullName, &businessName)
+	if err != nil {
+		return jid
+	}
+	if pushName.String != "" {
+		return pushName.String
+	}
+	if fullName.String != "" {
+		return fullName.String
+	}
+	if businessName.String != "" {
+		return businessName.String
+	}
+	return jid
+}
