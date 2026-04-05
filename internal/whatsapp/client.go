@@ -627,6 +627,13 @@ func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 	})
 }
 
+// Reconnect disconnects and reconnects to trigger history sync.
+// This is the only way to request history — there is no on-demand API.
+func (w *WaClient) Reconnect(ctx context.Context) error {
+	w.client.Disconnect()
+	return w.client.Connect()
+}
+
 // ForwardMessage forwards a message to a target chat.
 // The original message proto is wrapped with ContextInfo{IsForwarded: true}.
 func (w *WaClient) ForwardMessage(ctx context.Context, targetJID string, originalMsg *waE2E.Message) (SendResult, error) {

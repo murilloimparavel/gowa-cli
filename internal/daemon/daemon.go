@@ -1932,6 +1932,50 @@ func (d *Daemon) registerHandlers() {
 		return mediaList, nil
 	})
 
+	// Sync operations
+	d.server.Register("sync.history", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			Full bool `json:"full"`
+		}
+		if params != nil {
+			_ = json.Unmarshal(params, &p)
+		}
+
+		// Get message count before sync for comparison
+		statsBefore, _ := d.store.GetSyncStats()
+		msgsBefore, _ := statsBefore["total_messages"].(int64)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		// Reconnect to trigger history sync
+		if err := d.wa.Reconnect(ctx); err != nil {
+			return nil, fmt.Errorf("reconnection failed: %w", err)
+		}
+
+		syncType := "recent"
+		if p.Full {
+			syncType = "full"
+		}
+
+		return map[string]interface{}{
+			"status":          "sync_requested",
+			"type":            syncType,
+			"messages_before": msgsBefore,
+			"note":            "History sync runs asynchronously. Check 'gowa sync status' for progress.",
+		}, nil
+	})
+
+	d.server.Register("sync.status", func(params json.RawMessage) (interface{}, error) {
+		stats, err := d.store.GetSyncStats()
+		if err != nil {
+			return nil, err
+		}
+		stats["daemon_uptime_seconds"] = int(time.Since(d.started).Seconds())
+		stats["whatsapp_connected"] = d.wa.IsConnected()
+		return stats, nil
+	})
+
 	// check.number — verify if a phone number is on WhatsApp
 	d.server.Register("check.number", func(params json.RawMessage) (interface{}, error) {
 		var p struct {

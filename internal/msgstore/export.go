@@ -157,6 +157,38 @@ func (s *MsgStore) GetMessageRawJSON(chatJID, messageID string) (string, error) 
 	return rawJSON.String, nil
 }
 
+// GetSyncStats returns message and chat counts for sync status display.
+func (s *MsgStore) GetSyncStats() (map[string]interface{}, error) {
+	stats := make(map[string]interface{})
+
+	var totalMessages int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&totalMessages); err != nil {
+		return nil, fmt.Errorf("counting messages: %w", err)
+	}
+	stats["total_messages"] = totalMessages
+
+	var totalChats int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM chats`).Scan(&totalChats); err != nil {
+		return nil, fmt.Errorf("counting chats: %w", err)
+	}
+	stats["total_chats"] = totalChats
+
+	var totalContacts int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM contacts`).Scan(&totalContacts); err != nil {
+		return nil, fmt.Errorf("counting contacts: %w", err)
+	}
+	stats["total_contacts"] = totalContacts
+
+	// Oldest and newest message timestamps
+	var oldest, newest sql.NullInt64
+	_ = s.db.QueryRow(`SELECT MIN(timestamp) FROM messages`).Scan(&oldest)
+	_ = s.db.QueryRow(`SELECT MAX(timestamp) FROM messages`).Scan(&newest)
+	stats["oldest_message_ts"] = oldest.Int64
+	stats["newest_message_ts"] = newest.Int64
+
+	return stats, nil
+}
+
 // GetMediaMessages returns all messages with media types (image, video, audio, document, sticker)
 // for a chat, ordered by timestamp ASC. Includes raw_json for proto retrieval.
 func (s *MsgStore) GetMediaMessages(chatJID string) ([]*Message, error) {

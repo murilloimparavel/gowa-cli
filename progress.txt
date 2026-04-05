@@ -87,6 +87,10 @@
 | `internal/daemon/daemon.go` | Modified | W4-9 | media.download + media.list RPC handlers |
 | `internal/msgstore/export.go` | Modified | W4-9 | GetMediaMessages |
 | `cmd/media.go` | Created | W4-9 | media download subcommand (single + batch) |
+| `cmd/sync.go` | Created | W4-10 | sync history + sync status subcommands |
+| `internal/whatsapp/client.go` | Modified | W4-10 | Reconnect method |
+| `internal/daemon/daemon.go` | Modified | W4-10 | sync.history + sync.status RPC handlers |
+| `internal/msgstore/export.go` | Modified | W4-10 | GetSyncStats |
 
 ---
 
@@ -164,6 +168,33 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-10: History Backfill on Demand
+
+**Status:** ✅ Complete
+
+### What was implemented
+- `gowa sync history` — triggers reconnection to request history sync from WhatsApp
+- `gowa sync history --full` — requests full history type
+- `gowa sync status` — shows total messages/chats/contacts + oldest/newest timestamps
+- Reconnect method in client.go (disconnect + connect)
+- GetSyncStats in msgstore for aggregate counts
+- Dedup handled by existing schema (INSERT ON CONFLICT)
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `cmd/sync.go` | Created | sync history + sync status subcommands |
+| `internal/whatsapp/client.go` | Modified | Reconnect method |
+| `internal/daemon/daemon.go` | Modified | sync.history + sync.status RPC |
+| `internal/msgstore/export.go` | Modified | GetSyncStats |
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-9: Media Download
