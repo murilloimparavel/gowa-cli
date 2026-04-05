@@ -89,7 +89,7 @@ func Start(paths *Paths, idleTimeout time.Duration) (int, error) {
 	}
 
 	cmd := exec.Command(exe, "daemon", "start", "--foreground", "--idle-timeout", idleTimeout.String())
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	setSysProcAttr(cmd)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
