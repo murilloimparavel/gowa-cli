@@ -627,6 +627,57 @@ func (w *WaClient) OnDisconnect(handler func(evt *events.Disconnected)) {
 	})
 }
 
+// ForwardMessage forwards a message to a target chat.
+// The original message proto is wrapped with ContextInfo{IsForwarded: true}.
+func (w *WaClient) ForwardMessage(ctx context.Context, targetJID string, originalMsg *waE2E.Message) (SendResult, error) {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+
+	jid, err := parseJID(targetJID)
+	if err != nil {
+		return SendResult{}, err
+	}
+
+	// Wrap in forward context
+	ci := &waE2E.ContextInfo{
+		IsForwarded:   proto.Bool(true),
+		ForwardingScore: proto.Uint32(1),
+	}
+
+	// Clone the message and attach forwarding context to the appropriate sub-message
+	fwd := proto.Clone(originalMsg).(*waE2E.Message)
+	if fwd.Conversation != nil || fwd.ExtendedTextMessage != nil {
+		if fwd.ExtendedTextMessage == nil {
+			fwd.ExtendedTextMessage = &waE2E.ExtendedTextMessage{
+				Text: fwd.Conversation,
+			}
+			fwd.Conversation = nil
+		}
+		fwd.ExtendedTextMessage.ContextInfo = ci
+	} else if fwd.ImageMessage != nil {
+		fwd.ImageMessage.ContextInfo = ci
+	} else if fwd.VideoMessage != nil {
+		fwd.VideoMessage.ContextInfo = ci
+	} else if fwd.AudioMessage != nil {
+		fwd.AudioMessage.ContextInfo = ci
+	} else if fwd.DocumentMessage != nil {
+		fwd.DocumentMessage.ContextInfo = ci
+	} else if fwd.StickerMessage != nil {
+		fwd.StickerMessage.ContextInfo = ci
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, fwd)
+	if err != nil {
+		return SendResult{}, wrapError("forwarding message", err)
+	}
+
+	return SendResult{
+		MessageID: string(resp.ID),
+		Timestamp: resp.Timestamp.Unix(),
+		Status:    "forwarded",
+	}, nil
+}
+
 // ArchiveChat archives or unarchives a chat via app state mutation.
 // lastMsgTimestamp and lastMsgKey are used by WhatsApp to track the archive point.
 func (w *WaClient) ArchiveChat(ctx context.Context, chatJID string, archive bool, lastMsgTimestamp int64, lastMsgID string) error {

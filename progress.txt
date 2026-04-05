@@ -75,6 +75,10 @@
 | `internal/config/config.go` | Modified | W4-3 | Aliases(), SetAlias(), RemoveAlias() methods |
 | `cmd/root.go` | Modified | W4-3 | initAliasResolver() + alias bypass in PersistentPreRunE |
 | `internal/daemon/daemon.go` | Modified | W4-3 | Alias resolver initialization in RunForeground |
+| `internal/whatsapp/client.go` | Modified | W4-6 | ForwardMessage method (proto clone + ContextInfo) |
+| `internal/daemon/daemon.go` | Modified | W4-6 | send.forward RPC handler + proto serialization in event handler |
+| `internal/msgstore/export.go` | Modified | W4-6 | GetMessageByID, GetMessageRawJSON |
+| `cmd/send.go` | Modified | W4-6 | send forward subcommand |
 
 ---
 
@@ -152,6 +156,39 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-6: Message Forwarding — forward any message type between chats
+
+**Status:** ✅ Complete
+
+### What was implemented
+- Proto serialization in daemon event handler (raw_json column now populated) — shared prereq for W4-7 and W4-9
+- ForwardMessage in client.go: clones proto, attaches ContextInfo{IsForwarded:true, ForwardingScore:1}
+- Handles all message types: text, image, video, audio, document, sticker
+- Simple text (Conversation) auto-promoted to ExtendedTextMessage for ContextInfo support
+- send.forward RPC handler: privacy check (read source + write target), rate limit, proto deserialize
+- CLI: `gowa send forward --from <src-jid> --message-id <id> --to <target-jid>`
+- GetMessageByID and GetMessageRawJSON in msgstore for proto retrieval
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/client.go` | Modified | ForwardMessage method |
+| `internal/daemon/daemon.go` | Modified | send.forward RPC + proto.Marshal in event handler |
+| `internal/msgstore/export.go` | Modified | GetMessageByID, GetMessageRawJSON |
+| `cmd/send.go` | Modified | send forward subcommand |
+
+### Learnings
+- **Pattern:** Conversation field (plain text) has no ContextInfo — must promote to ExtendedTextMessage
+- **Pattern:** proto.Clone() creates deep copy safe for modification
+- **Gotcha:** raw_json stores proto bytes as string, not JSON — name is legacy from schema
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-3: JID Aliasing System — named shortcuts for JIDs

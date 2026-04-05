@@ -816,6 +816,62 @@ func batchColumns() []output.Column {
 	}
 }
 
+var sendForwardCmd = &cobra.Command{
+	Use:   "forward",
+	Short: "Forward a message to another chat",
+	Long: `Forward any message type (text, image, file, voice, sticker) to a target chat.
+The forwarded message shows the native WhatsApp 'Forwarded' indicator.
+Rate limiter counts forwards as sends.`,
+	Example: `  gowa send forward --from 5511999999999 --message-id ABC123 --to 5511888888888
+  gowa send forward --from GROUP_JID --message-id DEF456 --to 5511999999999 --accept-risk`,
+	Annotations: map[string]string{"gowa:write": "true"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkAcceptRisk(cmd); err != nil {
+			return err
+		}
+
+		from, _ := cmd.Flags().GetString("from")
+		messageID, _ := cmd.Flags().GetString("message-id")
+		to, _ := cmd.Flags().GetString("to")
+
+		if from == "" || messageID == "" || to == "" {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  "--from, --message-id, and --to are all required",
+				Recovery: "gowa send forward --from <src-jid> --message-id <id> --to <target-jid>",
+			}
+		}
+
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		if dryRun {
+			return runCtx.Formatter.FormatSingle(map[string]interface{}{
+				"dry_run": true, "command": "send forward",
+				"from": from, "message_id": messageID, "to": to,
+			})
+		}
+
+		resp, err := runCtx.DaemonClient.Call("send.forward", map[string]interface{}{
+			"from":       from,
+			"message_id": messageID,
+			"to":         to,
+		})
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to forward message: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{Type: "whatsapp_error", Code: 5, Message: resp.Error.Message}
+		}
+		return runCtx.Formatter.FormatSingle(resp.Result)
+	},
+}
+
 func init() {
 	// Dry-run flag on send parent (available to all subcommands)
 	sendCmd.PersistentFlags().Bool("dry-run", false, "Validate inputs and preview the request without sending")
@@ -849,6 +905,10 @@ func init() {
 	sendVoiceCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendVoiceCmd.Flags().String("file", "", "Audio file path (.ogg, .mp3, .wav, .m4a)")
 
+	sendForwardCmd.Flags().String("from", "", "Source chat JID (required)")
+	sendForwardCmd.Flags().String("message-id", "", "Message ID to forward (required)")
+	sendForwardCmd.Flags().String("to", "", "Target recipient JID (required)")
+
 	sendCmd.AddCommand(sendTextCmd)
 	sendCmd.AddCommand(sendImageCmd)
 	sendCmd.AddCommand(sendFileCmd)
@@ -856,5 +916,6 @@ func init() {
 	sendCmd.AddCommand(sendReactionCmd)
 	sendCmd.AddCommand(sendEditCmd)
 	sendCmd.AddCommand(sendDeleteCmd)
+	sendCmd.AddCommand(sendForwardCmd)
 	rootCmd.AddCommand(sendCmd)
 }

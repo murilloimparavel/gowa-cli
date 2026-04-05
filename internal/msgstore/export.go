@@ -117,6 +117,46 @@ func (s *MsgStore) GetChatByJID(jid string) (*Chat, error) {
 	return &chat, nil
 }
 
+// GetMessageByID returns a single message by its ID and chat JID, or nil if not found.
+func (s *MsgStore) GetMessageByID(chatJID, messageID string) (*Message, error) {
+	rows, err := s.db.Query(
+		`SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to, is_edited, is_revoked FROM messages WHERE id = ? AND chat_jid = ?`,
+		messageID, chatJID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("querying message by ID: %w", err)
+	}
+	defer rows.Close()
+
+	msgs, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 {
+		return nil, nil
+	}
+	return msgs[0], nil
+}
+
+// GetMessageRawJSON returns the raw proto bytes for a message.
+func (s *MsgStore) GetMessageRawJSON(chatJID, messageID string) (string, error) {
+	var rawJSON sql.NullString
+	err := s.db.QueryRow(
+		`SELECT raw_json FROM messages WHERE id = ? AND chat_jid = ?`,
+		messageID, chatJID,
+	).Scan(&rawJSON)
+	if err == sql.ErrNoRows {
+		return "", fmt.Errorf("message not found: %s in %s", messageID, chatJID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("querying raw_json: %w", err)
+	}
+	if rawJSON.String == "" {
+		return "", fmt.Errorf("no raw proto stored for message %s (received before proto serialization was enabled)", messageID)
+	}
+	return rawJSON.String, nil
+}
+
 // GetLastMessage returns the most recent message in a chat, or nil if empty.
 func (s *MsgStore) GetLastMessage(chatJID string) (*Message, error) {
 	msgs, err := s.GetMessages(chatJID, 1, MessageFilter{})

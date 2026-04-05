@@ -174,8 +174,8 @@
         "internal/whatsapp/client.go",
         "internal/daemon/server.go"
       ],
-      "passes": false,
-      "notes": "Add internal/msgstore/messages.go to filesInScope — need new GetMessageByID(chatJID, messageID) method. CRITICAL: daemon event handler must store raw_json (serialized waE2E.Message proto) in msgstore — currently raw_json column exists but is NEVER populated. This is a shared prereq with W4-7 and W4-9. First story to execute should add proto serialization. Forwarding: fetch proto from msgstore, wrap in new Message with ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(1)}, send via SendMessage."
+      "passes": true,
+      "notes": "Implemented message forwarding with proto serialization prereq. Daemon event handler now stores raw_json (proto.Marshal of waE2E.Message) for all received messages. ForwardMessage clones proto, attaches ContextInfo{IsForwarded:true, ForwardingScore:1} to appropriate sub-message type. Rate limiter counts forwards as sends. Privacy enforced on both source (read) and target (write). GetMessageRawJSON and GetMessageByID added to msgstore. Proto serialization shared prereq for W4-7 and W4-9 is now done."
     },
     {
       "id": "W4-7",

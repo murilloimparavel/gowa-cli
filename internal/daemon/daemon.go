@@ -16,6 +16,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/proto"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"gopkg.in/natefinch/lumberjack.v2"
@@ -452,6 +453,12 @@ func (d *Daemon) registerEventHandlers() {
 		text := extractMsgText(evt.Message)
 		replyTo := extractReplyTo(evt.Message)
 
+		// Serialize proto for raw_json (needed by forward, media download, business parsing)
+		var rawJSON string
+		if protoBytes, err := proto.Marshal(evt.Message); err == nil {
+			rawJSON = string(protoBytes)
+		}
+
 		// Save message
 		msg := &msgstore.Message{
 			ID:        string(evt.Info.ID),
@@ -463,6 +470,7 @@ func (d *Daemon) registerEventHandlers() {
 			MediaType: evt.Info.MediaType,
 			IsFromMe:  evt.Info.IsFromMe,
 			ReplyTo:   replyTo,
+			RawJSON:   rawJSON,
 		}
 		if err := d.store.SaveMessage(msg); err != nil {
 			slog.Error("failed to save message", "id", evt.Info.ID, "error", err)
@@ -1671,6 +1679,51 @@ func (d *Daemon) registerHandlers() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return d.wa.RevokeMessage(ctx, p.ChatJID, p.MessageID)
+	})
+
+	// Forward message
+	d.server.Register("send.forward", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			From      string `json:"from"`
+			MessageID string `json:"message_id"`
+			To        string `json:"to"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.From == "" || p.MessageID == "" || p.To == "" {
+			return nil, fmt.Errorf("'from', 'message_id', and 'to' are required")
+		}
+
+		// Privacy: check read on source, write on target
+		if !d.privacy.AllowRead(p.From) {
+			return nil, fmt.Errorf("forward blocked: source chat %s is restricted by privacy constraints", p.From)
+		}
+		if !d.privacy.AllowWrite(p.To) {
+			return nil, fmt.Errorf("forward blocked: target %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
+		}
+
+		// Rate limit (forwards count as sends)
+		if err := safety.CheckAndRecordSend(statePath, p.To); err != nil {
+			return nil, err
+		}
+
+		// Retrieve raw proto from msgstore
+		rawProto, err := d.store.GetMessageRawJSON(p.From, p.MessageID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to retrieve message: %w", err)
+		}
+
+		// Deserialize proto
+		var originalMsg waE2E.Message
+		if err := proto.Unmarshal([]byte(rawProto), &originalMsg); err != nil {
+			return nil, fmt.Errorf("failed to deserialize message proto: %w", err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		return d.wa.ForwardMessage(ctx, p.To, &originalMsg)
 	})
 
 	// check.number — verify if a phone number is on WhatsApp
