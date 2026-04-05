@@ -14,9 +14,10 @@ import (
 
 // State holds persistent rate limiter state across CLI invocations.
 type State struct {
-	MessagesSent          []string `json:"messages_sent"`
-	GroupCreateTimestamps []string `json:"group_create_timestamps,omitempty"`
-	GroupJoinTimestamps   []string `json:"group_join_timestamps,omitempty"`
+	MessagesSent          []string            `json:"messages_sent"`
+	GroupCreateTimestamps []string            `json:"group_create_timestamps,omitempty"`
+	GroupJoinTimestamps   []string            `json:"group_join_timestamps,omitempty"`
+	Recipients            map[string][]string `json:"recipients,omitempty"`
 }
 
 // DefaultStatePath returns the default path for the state file:
@@ -121,13 +122,23 @@ func SaveState(statePath string, state *State) error {
 }
 
 // CleanExpiredEntries removes timestamps older than 24 hours from
-// MessagesSent, GroupCreateTimestamps, and GroupJoinTimestamps.
+// MessagesSent, GroupCreateTimestamps, GroupJoinTimestamps, and Recipients.
 func (s *State) CleanExpiredEntries() {
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 
 	s.MessagesSent = cleanTimestamps(s.MessagesSent, cutoff)
 	s.GroupCreateTimestamps = cleanTimestamps(s.GroupCreateTimestamps, cutoff)
 	s.GroupJoinTimestamps = cleanTimestamps(s.GroupJoinTimestamps, cutoff)
+
+	// Clean per-recipient timestamps; delete keys with no remaining entries
+	for jid, timestamps := range s.Recipients {
+		cleaned := cleanTimestamps(timestamps, cutoff)
+		if len(cleaned) == 0 {
+			delete(s.Recipients, jid)
+		} else {
+			s.Recipients[jid] = cleaned
+		}
+	}
 }
 
 // cleanTimestamps filters a slice of RFC3339 timestamps, keeping only those

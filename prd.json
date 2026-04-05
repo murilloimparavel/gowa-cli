@@ -131,8 +131,8 @@
         "internal/config/config.go",
         "cmd/context.go"
       ],
-      "passes": false,
-      "notes": "State schema: recipients: {\"5511999...\": [\"2026-04-05T10:00:00Z\", ...]} (timestamp arrays, consistent with existing MessagesSent pattern). IMPORTANT: CheckAndRecordSend signature must change to CheckAndRecordSend(statePath, recipient string) error — update all callers in daemon.go (line 812) and service layer. Clean expired per-recipient entries in CleanExpiredEntries. Unique recipients = distinct keys with entries in last 24h. Show top 10 recipients by send count in context --rate-limit output."
+      "passes": true,
+      "notes": "State schema extended with Recipients map[string][]string. CheckAndRecordSend signature changed to (statePath, recipient string). Per-recipient limits: 5/hr, 20/day. Unique recipients: 50/day. All callers in daemon.go and tests updated. CleanExpiredEntries cleans per-recipient entries. GetRateStatus includes top 10 recipients by send count."
     },
     {
       "id": "W2-5",

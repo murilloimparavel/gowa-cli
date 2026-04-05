@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -27,6 +28,20 @@ var DefaultLimits = RateLimits{
 	PerMinute: 3,
 	PerHour:   30,
 	PerDay:    200,
+}
+
+// PerRecipientLimits defines the default per-recipient send thresholds.
+type PerRecipientLimits struct {
+	PerHour            int
+	PerDay             int
+	UniqueRecipientsDay int
+}
+
+// DefaultPerRecipientLimits are conservative per-recipient limits.
+var DefaultPerRecipientLimits = PerRecipientLimits{
+	PerHour:            5,
+	PerDay:             20,
+	UniqueRecipientsDay: 50,
 }
 
 // GroupLimits defines the rate thresholds for group create/join operations.
@@ -102,11 +117,10 @@ func checkLimits(timestamps []string, now time.Time, limits RateLimits) *rateLim
 	return nil
 }
 
-// CheckAndRecordSend atomically checks the rate limit and records a new send
-// under a single file lock acquisition, eliminating the TOCTOU race that would
-// exist if CheckRateLimit and RecordSend were called separately. Expired
-// entries are cleaned before saving so the state file stays compact.
-func CheckAndRecordSend(statePath string) error {
+// CheckAndRecordSend atomically checks global and per-recipient rate limits
+// and records a new send under a single file lock acquisition. The recipient
+// parameter is used for per-JID quotas; pass empty string to skip per-recipient checks.
+func CheckAndRecordSend(statePath string, recipient string) error {
 	// 1. Acquire file lock directly (not via LoadState/SaveState).
 	lock := flock.New(statePath + ".lock")
 	if err := lock.Lock(); err != nil {
@@ -157,10 +171,56 @@ func CheckAndRecordSend(statePath string) error {
 		return rateLimitError(result)
 	}
 
-	// 5. Record: append current timestamp.
+	// 5. Per-recipient rate limit check (runs AFTER global check).
+	if recipient != "" {
+		if state.Recipients == nil {
+			state.Recipients = make(map[string][]string)
+		}
+
+		recipientTimestamps := state.Recipients[recipient]
+
+		// Check per-recipient limits
+		perRecipResult := checkLimits(recipientTimestamps, now, RateLimits{
+			PerMinute: 0, // no per-minute for per-recipient
+			PerHour:   DefaultPerRecipientLimits.PerHour,
+			PerDay:    DefaultPerRecipientLimits.PerDay,
+		})
+		if perRecipResult != nil {
+			return perRecipientRateLimitError(perRecipResult, recipient)
+		}
+
+		// Check unique recipients per day
+		uniqueCount := 0
+		dayCutoff := now.Add(-24 * time.Hour)
+		for _, ts := range state.Recipients {
+			for _, t := range ts {
+				parsed, err := time.Parse(time.RFC3339, t)
+				if err == nil && !parsed.Before(dayCutoff) {
+					uniqueCount++
+					break
+				}
+			}
+		}
+		// If this is a new recipient, check against limit
+		if _, exists := state.Recipients[recipient]; !exists {
+			if uniqueCount >= DefaultPerRecipientLimits.UniqueRecipientsDay {
+				return &clierr.CLIError{
+					Type:     "rate_limit",
+					Code:     6,
+					Message:  fmt.Sprintf("Unique recipients limit exceeded: %d unique recipients in last 24h (limit: %d)", uniqueCount, DefaultPerRecipientLimits.UniqueRecipientsDay),
+					Recovery: "Wait before sending to new recipients",
+				}
+			}
+		}
+
+		// Record per-recipient timestamp
+		state.Recipients[recipient] = append(state.Recipients[recipient], now.Format(time.RFC3339))
+	}
+
+	// 6. Record global: append current timestamp.
 	state.MessagesSent = append(state.MessagesSent, now.Format(time.RFC3339))
 
-	// 6. Save state atomically (temp file + rename) without SaveState's own lock.
+	// 7. Save state atomically (temp file + rename) without SaveState's own lock.
 	dir := filepath.Dir(statePath)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("creating state directory: %w", err)
@@ -207,6 +267,20 @@ func rateLimitError(r *rateLimitResult) *clierr.CLIError {
 			r.count, r.period, r.waitSeconds,
 		),
 		Recovery: "Wait before sending again, or check limits with: gowa send text --dry-run",
+	}
+}
+
+// perRecipientRateLimitError constructs a CLIError for per-recipient rate limits.
+func perRecipientRateLimitError(r *rateLimitResult, recipient string) *clierr.CLIError {
+	return &clierr.CLIError{
+		Type: "rate_limit",
+		Code: 6,
+		Message: fmt.Sprintf(
+			"Per-recipient rate limit exceeded for %s: %d messages in last %s. Wait %d seconds.",
+			recipient, r.count, r.period, r.waitSeconds,
+		),
+		Recovery: fmt.Sprintf("Wait before sending to this recipient again. Limits: %d/hour, %d/day per recipient",
+			DefaultPerRecipientLimits.PerHour, DefaultPerRecipientLimits.PerDay),
 	}
 }
 
@@ -327,6 +401,13 @@ func groupRateLimitError(r *rateLimitResult, opType string) *clierr.CLIError {
 	}
 }
 
+// RecipientStat holds per-recipient send counts.
+type RecipientStat struct {
+	JID       string `json:"jid"`
+	HourCount int    `json:"hour_count"`
+	DayCount  int    `json:"day_count"`
+}
+
 // RateStatus holds the remaining quota for each time window.
 type RateStatus struct {
 	MinuteRemaining int `json:"minute_remaining"`
@@ -342,6 +423,12 @@ type RateStatus struct {
 	GroupJoinDayRemaining    int `json:"group_join_day_remaining"`
 	GroupHourLimit           int `json:"group_hour_limit"`
 	GroupDayLimit            int `json:"group_day_limit"`
+	// Per-recipient counters
+	UniqueRecipientsDay      int              `json:"unique_recipients_day"`
+	UniqueRecipientsLimit    int              `json:"unique_recipients_limit"`
+	PerRecipientHourLimit    int              `json:"per_recipient_hour_limit"`
+	PerRecipientDayLimit     int              `json:"per_recipient_day_limit"`
+	TopRecipients            []RecipientStat  `json:"top_recipients,omitempty"`
 }
 
 // GetRateStatus returns remaining quotas for each rate limit window.
@@ -369,6 +456,40 @@ func GetRateStatus(statePath string) (*RateStatus, error) {
 		return count
 	}
 
+	// Count unique recipients and build top-10 list
+	type recipCount struct {
+		jid   string
+		hour  int
+		day   int
+	}
+	var recipCounts []recipCount
+	uniqueDay := 0
+	for jid, timestamps := range state.Recipients {
+		hc := countInWindow(timestamps, time.Hour)
+		dc := countInWindow(timestamps, 24*time.Hour)
+		if dc > 0 {
+			uniqueDay++
+			recipCounts = append(recipCounts, recipCount{jid: jid, hour: hc, day: dc})
+		}
+	}
+
+	// Sort by day count descending, take top 10
+	sort.Slice(recipCounts, func(i, j int) bool {
+		return recipCounts[i].day > recipCounts[j].day
+	})
+	topN := 10
+	if len(recipCounts) < topN {
+		topN = len(recipCounts)
+	}
+	topRecipients := make([]RecipientStat, topN)
+	for i := 0; i < topN; i++ {
+		topRecipients[i] = RecipientStat{
+			JID:       recipCounts[i].jid,
+			HourCount: recipCounts[i].hour,
+			DayCount:  recipCounts[i].day,
+		}
+	}
+
 	return &RateStatus{
 		MinuteRemaining:          max(0, DefaultLimits.PerMinute-countInWindow(state.MessagesSent, time.Minute)),
 		HourRemaining:            max(0, DefaultLimits.PerHour-countInWindow(state.MessagesSent, time.Hour)),
@@ -382,6 +503,11 @@ func GetRateStatus(statePath string) (*RateStatus, error) {
 		GroupJoinDayRemaining:    max(0, GroupLimits.PerDay-countInWindow(state.GroupJoinTimestamps, 24*time.Hour)),
 		GroupHourLimit:           GroupLimits.PerHour,
 		GroupDayLimit:            GroupLimits.PerDay,
+		UniqueRecipientsDay:      uniqueDay,
+		UniqueRecipientsLimit:    DefaultPerRecipientLimits.UniqueRecipientsDay,
+		PerRecipientHourLimit:    DefaultPerRecipientLimits.PerHour,
+		PerRecipientDayLimit:     DefaultPerRecipientLimits.PerDay,
+		TopRecipients:            topRecipients,
 	}, nil
 }
 

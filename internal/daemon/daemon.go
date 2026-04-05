@@ -881,7 +881,7 @@ func (d *Daemon) registerHandlers() {
 		}
 
 		// Rate limit check (authoritative — daemon is the gate)
-		if err := safety.CheckAndRecordSend(statePath); err != nil {
+		if err := safety.CheckAndRecordSend(statePath, p.To); err != nil {
 			return nil, err
 		}
 
@@ -930,7 +930,7 @@ func (d *Daemon) registerHandlers() {
 			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
 		}
 
-		if err := safety.CheckAndRecordSend(statePath); err != nil {
+		if err := safety.CheckAndRecordSend(statePath, p.To); err != nil {
 			return nil, err
 		}
 
@@ -977,7 +977,7 @@ func (d *Daemon) registerHandlers() {
 			return nil, fmt.Errorf("send blocked: recipient %s has privacy level '%s'", p.To, d.privacy.Resolve(p.To))
 		}
 
-		if err := safety.CheckAndRecordSend(statePath); err != nil {
+		if err := safety.CheckAndRecordSend(statePath, p.To); err != nil {
 			return nil, err
 		}
 

@@ -92,6 +92,10 @@
 | `cmd/context.go` | Modified | W2-3 | Added auto_presence to config section |
 | `internal/service/messenger.go` | Modified | W2-3 | Added SetNoPresence, no_presence param in RPC calls |
 | `internal/daemon/daemon.go` | Modified | W2-3 | Replaced basic typing with SimulatePresence/FinishPresence |
+| `internal/safety/state.go` | Modified | W2-4 | Added Recipients map to State, CleanExpiredEntries for per-recipient |
+| `internal/safety/ratelimit.go` | Modified | W2-4 | Per-recipient limits, CheckAndRecordSend(statePath, recipient), GetRateStatus with top-10 |
+| `internal/safety/ratelimit_test.go` | Modified | W2-4 | Updated CheckAndRecordSend calls with recipient param |
+| `internal/daemon/daemon.go` | Modified | W2-4 | Pass p.To to CheckAndRecordSend in all send handlers |
 
 **Legend:** Created | Modified | Deleted
 
@@ -217,6 +221,26 @@
 - **Pattern:** Presence state managed as 2-phase (Simulate before, Finish after) to keep send in caller control
 - **Pattern:** Pass CLI-side flags to daemon via RPC params (no_presence) rather than env or config reload
 - **Gotcha:** Increased send.text timeout from 30s to 60s to accommodate max 15s typing delay
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes
+
+---
+
+---
+## 2026-04-05 - W2-4: Per-Recipient Rate Limiting — per-JID send quotas
+
+**Status:** ✅ Complete
+
+### What was implemented
+- State schema extended with `Recipients map[string][]string` for per-JID tracking
+- `CheckAndRecordSend(statePath, recipient)` — updated signature with per-recipient checks after global
+- Per-recipient limits: 5/hr, 20/day (DefaultPerRecipientLimits)
+- Unique recipients/day: 50 limit
+- CleanExpiredEntries cleans per-recipient timestamps, deletes empty keys
+- GetRateStatus includes unique_recipients_day, top 10 recipients by send count
 
 ### Validation
 - [x] `go build ./...` passes

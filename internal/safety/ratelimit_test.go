@@ -17,7 +17,7 @@ func TestCheckAndRecordSend_AllowsWithinLimit(t *testing.T) {
 	statePath := filepath.Join(dir, "state.json")
 
 	// Empty state (no file) — should allow.
-	if err := CheckAndRecordSend(statePath); err != nil {
+	if err := CheckAndRecordSend(statePath, ""); err != nil {
 		t.Fatalf("expected nil error for empty state, got: %v", err)
 	}
 }
@@ -34,7 +34,7 @@ func TestCheckAndRecordSend_BlocksPerMinute(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckAndRecordSend(statePath)
+	err := CheckAndRecordSend(statePath, "")
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -57,7 +57,7 @@ func TestCheckAndRecordSend_BlocksPerHour(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckAndRecordSend(statePath)
+	err := CheckAndRecordSend(statePath, "")
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -80,7 +80,7 @@ func TestCheckAndRecordSend_BlocksPerDay(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckAndRecordSend(statePath)
+	err := CheckAndRecordSend(statePath, "")
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -101,7 +101,7 @@ func TestCheckAndRecordSend_ErrorFormat(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckAndRecordSend(statePath)
+	err := CheckAndRecordSend(statePath, "")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -133,7 +133,7 @@ func TestCheckAndRecordSend_RecordsTimestamp(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
 
-	if err := CheckAndRecordSend(statePath); err != nil {
+	if err := CheckAndRecordSend(statePath, ""); err != nil {
 		t.Fatalf("CheckAndRecordSend: %v", err)
 	}
 
@@ -166,7 +166,7 @@ func TestCheckAndRecordSend_BlocksAndDoesNotRecord(t *testing.T) {
 	}
 	writeState(t, statePath, timestamps)
 
-	err := CheckAndRecordSend(statePath)
+	err := CheckAndRecordSend(statePath, "")
 	if err == nil {
 		t.Fatal("expected rate limit error, got nil")
 	}
@@ -314,7 +314,7 @@ func TestCheckAndRecordGroupOp_GroupAndMessageCountersIndependent(t *testing.T) 
 	}
 
 	// Message sends should still work
-	if err := CheckAndRecordSend(statePath); err != nil {
+	if err := CheckAndRecordSend(statePath, ""); err != nil {
 		t.Fatalf("CheckAndRecordSend should succeed: %v", err)
 	}
 
