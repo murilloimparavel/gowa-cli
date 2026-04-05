@@ -46,8 +46,8 @@
         "cmd/context.go",
         "internal/config/config.go"
       ],
-      "passes": false,
-      "notes": "IMPORTANT: Annotations must go on LEAF commands (sendTextCmd, sendImageCmd, sendFileCmd, groupCreateCmd, groupLeaveCmd, groupJoinCmd, logoutCmd), NOT on parent commands. Also annotate groupInviteLinkCmd when --reset is used. Flag --read-only must be rootCmd.PersistentFlags().Bool (NOT cmd.Flags). Read-only check goes in PersistentPreRunE AFTER bypass switch but BEFORE daemon connection (lines 56-68 of root.go). Bypassed commands (pair, version, context, daemon, completion) are inherently read-only."
+      "passes": true,
+      "notes": "IMPORTANT: Annotations must go on LEAF commands (sendTextCmd, sendImageCmd, sendFileCmd, groupCreateCmd, groupLeaveCmd, groupJoinCmd, logoutCmd), NOT on parent commands. Also annotate groupInviteLinkCmd when --reset is used. Flag --read-only must be rootCmd.PersistentFlags().Bool (NOT cmd.Flags). Read-only check goes in PersistentPreRunE AFTER bypass switch but BEFORE daemon connection (lines 56-68 of root.go). Bypassed commands (pair, version, context, daemon, completion) are inherently read-only. Implementation: annotation-based check in PersistentPreRunE for non-bypass commands, separate check in bypass block for logout, runtime check in invite-link RunE for --reset."
     },
     {
       "id": "W2-2",

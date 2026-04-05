@@ -73,7 +73,12 @@
 
 | File | Action | Story | Description |
 |------|--------|-------|-------------|
-| | | | |
+| `internal/config/config.go` | Modified | W2-1 | Added read_only config key, env bind, ReadOnly() accessor |
+| `cmd/root.go` | Modified | W2-1 | Added --read-only persistent flag, read-only check in PersistentPreRunE (bypass + non-bypass), isReadOnly() helper |
+| `cmd/send.go` | Modified | W2-1 | Added gowa:write annotation to sendTextCmd, sendImageCmd, sendFileCmd |
+| `cmd/group.go` | Modified | W2-1 | Added gowa:write annotation to groupCreateCmd, groupLeaveCmd, groupJoinCmd; runtime read-only check for invite-link --reset |
+| `cmd/logout.go` | Modified | W2-1 | Added gowa:write annotation to logoutCmd |
+| `cmd/context.go` | Modified | W2-1 | Added read_only to config section output |
 
 **Legend:** Created | Modified | Deleted
 
@@ -102,6 +107,41 @@
 
 > **AIOS Principle:** Each story completion is logged with full context.
 > Ralph APPENDS to this section after each story.
+
+---
+
+---
+## 2026-04-05 - W2-1: Read-Only Mode — config + annotation-based write blocking
+
+**Status:** ✅ Complete
+
+### What was implemented
+- Config key `read_only` (env: `GOWA_READ_ONLY`, flag: `--read-only`) blocks all write operations
+- Cobra annotation `gowa:write: "true"` on leaf write commands: sendText, sendImage, sendFile, groupCreate, groupLeave, groupJoin, logout
+- PersistentPreRunE checks annotation + config/flag, returns CLIError exit 2 if write in read-only
+- Bypassed write commands (logout) also checked in bypass block
+- groupInviteLinkCmd --reset has runtime check in RunE (conditional write)
+- `gowa context` shows `read_only: true/false` in config section
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/config/config.go` | Modified | read_only default, env bind, ReadOnly() |
+| `cmd/root.go` | Modified | --read-only flag, annotation check, isReadOnly() |
+| `cmd/send.go` | Modified | gowa:write on 3 leaf commands |
+| `cmd/group.go` | Modified | gowa:write on 3 commands + invite-link runtime check |
+| `cmd/logout.go` | Modified | gowa:write annotation |
+| `cmd/context.go` | Modified | read_only in config section |
+
+### Learnings
+- **Pattern:** Bypassed commands need separate read-only check since they return before the main check
+- **Pattern:** Conditional write commands (invite-link --reset) need runtime check in RunE, not annotation
+- **Gotcha:** Cobra annotations are static — can't conditionally annotate based on flags
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes
 
 ---
 

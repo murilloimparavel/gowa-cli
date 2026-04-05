@@ -64,6 +64,30 @@ Get started:
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
 			runCtx.Formatter = output.New(format, os.Stdout)
+
+			// Read-only check for bypassed write commands (e.g., logout)
+			if cmd.Annotations["gowa:write"] == "true" {
+				readOnlyFlag, _ := cmd.Flags().GetBool("read-only")
+				if readOnlyFlag {
+					return &clierr.CLIError{
+						Type:     "usage_error",
+						Code:     2,
+						Message:  fmt.Sprintf("Command '%s' is blocked in read-only mode", cmd.CommandPath()),
+						Recovery: "Remove --read-only flag or set read_only: false in config",
+					}
+				}
+				// Check config-based read-only (need to load config)
+				cfg, cfgErr := config.New()
+				if cfgErr == nil && cfg.ReadOnly() {
+					return &clierr.CLIError{
+						Type:     "usage_error",
+						Code:     2,
+						Message:  fmt.Sprintf("Command '%s' is blocked in read-only mode", cmd.CommandPath()),
+						Recovery: "Remove --read-only flag or set read_only: false in config",
+					}
+				}
+			}
+
 			return nil
 		}
 
@@ -74,6 +98,19 @@ Get started:
 
 		if d, _ := cmd.Flags().GetString("device"); d != "" {
 			cfg.Set("device_id", d)
+		}
+
+		// Read-only check: block write commands when read_only is active
+		readOnly, _ := cmd.Flags().GetBool("read-only")
+		if readOnly || cfg.ReadOnly() {
+			if ann := cmd.Annotations["gowa:write"]; ann == "true" {
+				return &clierr.CLIError{
+					Type:     "usage_error",
+					Code:     2,
+					Message:  fmt.Sprintf("Command '%s' is blocked in read-only mode", cmd.CommandPath()),
+					Recovery: "Remove --read-only flag or set read_only: false in config",
+				}
+			}
 		}
 
 		// Apply --no-color flag
@@ -136,6 +173,16 @@ Get started:
 	},
 }
 
+// isReadOnly returns true if the current invocation is in read-only mode
+// (via --read-only flag or read_only config key).
+func isReadOnly(cmd *cobra.Command) bool {
+	flag, _ := cmd.Flags().GetBool("read-only")
+	if flag {
+		return true
+	}
+	return runCtx.Config != nil && runCtx.Config.ReadOnly()
+}
+
 func SetVersion(version, commit, date string) {
 	cliVersion = version
 	cliCommit = commit
@@ -185,4 +232,5 @@ func init() {
 	rootCmd.PersistentFlags().String("device", "", "Device JID override")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
 	rootCmd.PersistentFlags().String("timeout", "30s", "Request timeout (e.g., 10s, 1m)")
+	rootCmd.PersistentFlags().Bool("read-only", false, "Block all write operations for this invocation")
 }

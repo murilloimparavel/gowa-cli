@@ -84,8 +84,9 @@ var groupListCmd = &cobra.Command{
 }
 
 var groupCreateCmd = &cobra.Command{
-	Use:   "create <name>",
-	Short: "Create a new WhatsApp group",
+	Use:         "create <name>",
+	Short:       "Create a new WhatsApp group",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa group create "Project Team" --accept-risk
   gowa group create "Dev Chat" --members 5511999999999,5511888888888 --accept-risk
   gowa group create "Test Group" --dry-run --accept-risk`,
@@ -173,8 +174,9 @@ var groupCreateCmd = &cobra.Command{
 }
 
 var groupLeaveCmd = &cobra.Command{
-	Use:   "leave <jid>",
-	Short: "Leave a WhatsApp group",
+	Use:         "leave <jid>",
+	Short:       "Leave a WhatsApp group",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa group leave 120363012345678901@g.us --accept-risk
   gowa group leave 120363012345678901@g.us --dry-run --accept-risk`,
 	Args: cobra.ExactArgs(1),
@@ -242,6 +244,14 @@ var groupInviteLinkCmd = &cobra.Command{
 		reset, _ := cmd.Flags().GetBool("reset")
 
 		if reset {
+			if isReadOnly(cmd) {
+				return &clierr.CLIError{
+					Type:     "usage_error",
+					Code:     2,
+					Message:  "Command 'gowa group invite-link --reset' is blocked in read-only mode",
+					Recovery: "Remove --read-only flag or set read_only: false in config",
+				}
+			}
 			if err := checkAcceptRisk(cmd); err != nil {
 				return err
 			}
@@ -294,8 +304,9 @@ var groupInviteLinkCmd = &cobra.Command{
 }
 
 var groupJoinCmd = &cobra.Command{
-	Use:   "join <link-or-code>",
-	Short: "Join a group via invite link or code",
+	Use:         "join <link-or-code>",
+	Short:       "Join a group via invite link or code",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --accept-risk
   gowa group join AbCdEfGhIjKl --accept-risk
   gowa group join https://chat.whatsapp.com/AbCdEfGhIjKl --dry-run --accept-risk`,

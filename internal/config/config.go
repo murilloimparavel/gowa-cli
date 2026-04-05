@@ -26,6 +26,7 @@ func New() (*Config, error) {
 	v.SetDefault("output", DefaultOutput)
 	v.SetDefault("risk_accepted", false)
 	v.SetDefault("timeout", "30s")
+	v.SetDefault("read_only", false)
 
 	v.SetEnvPrefix("GOWA")
 	v.AutomaticEnv()
@@ -35,6 +36,7 @@ func New() (*Config, error) {
 	_ = v.BindEnv("output", "GOWA_OUTPUT")
 	_ = v.BindEnv("risk_accepted", "GOWA_RISK_ACCEPTED")
 	_ = v.BindEnv("timeout", "GOWA_TIMEOUT")
+	_ = v.BindEnv("read_only", "GOWA_READ_ONLY")
 
 	configDir, err := configPath()
 	if err != nil {
@@ -64,7 +66,8 @@ func New() (*Config, error) {
 func (c *Config) DeviceID() string    { return c.v.GetString("device_id") }
 func (c *Config) OutputFormat() string { return c.v.GetString("output") }
 func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }
-func (c *Config) Timeout() string       { return c.v.GetString("timeout") }
+func (c *Config) Timeout() string      { return c.v.GetString("timeout") }
+func (c *Config) ReadOnly() bool       { return c.v.GetBool("read_only") }
 
 func (c *Config) Set(key, value string) {
 	c.v.Set(key, value)

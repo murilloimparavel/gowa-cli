@@ -16,8 +16,9 @@ import (
 )
 
 var logoutCmd = &cobra.Command{
-	Use:   "logout",
-	Short: "Disconnect WhatsApp and clean up session",
+	Use:         "logout",
+	Short:       "Disconnect WhatsApp and clean up session",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Long: `Logout stops the daemon, sends a WhatsApp unlink request, and deletes
 the session database. Use --purge to also delete stored messages.
 

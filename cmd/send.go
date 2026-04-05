@@ -197,8 +197,9 @@ preview without actually sending. Supports batch sending with --to-file.`,
 }
 
 var sendTextCmd = &cobra.Command{
-	Use:   "text [message]",
-	Short: "Send text message",
+	Use:         "text [message]",
+	Short:       "Send text message",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa send text --to 5511999999999 "Hello World"
   gowa send text --to 5511999999999 "Reply" --reply MSG_ID
   echo "piped message" | gowa send text --to 5511999999999
@@ -328,8 +329,9 @@ var sendTextCmd = &cobra.Command{
 }
 
 var sendImageCmd = &cobra.Command{
-	Use:   "image",
-	Short: "Send image",
+	Use:         "image",
+	Short:       "Send image",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa send image --to 5511999999999 --file photo.jpg
   gowa send image --to 5511999999999 --file photo.jpg --caption "Look at this!"
   gowa send image --to-file recipients.txt --file photo.jpg
@@ -451,8 +453,9 @@ var sendImageCmd = &cobra.Command{
 }
 
 var sendFileCmd = &cobra.Command{
-	Use:   "file",
-	Short: "Send document/file",
+	Use:         "file",
+	Short:       "Send document/file",
+	Annotations: map[string]string{"gowa:write": "true"},
 	Example: `  gowa send file --to 5511999999999 --file report.pdf
   gowa send file --to-file recipients.txt --file report.pdf
   gowa send file --to 5511999999999 --file report.pdf --dry-run`,
