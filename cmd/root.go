@@ -58,6 +58,7 @@ Get started:
 			path == "gowa logout",
 			path == "gowa version",
 			path == "gowa context",
+			path == "gowa mcp",
 			strings.HasPrefix(path, "gowa daemon"),
 			strings.HasPrefix(path, "gowa completion"),
 			strings.HasPrefix(path, "gowa privacy"),

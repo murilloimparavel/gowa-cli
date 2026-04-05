@@ -1,6 +1,6 @@
 {
   "name": "gowa",
-  "version": "0.6.0",
+  "version": "0.9.0",
   "description": "WhatsApp CLI with embedded connection via whatsmeow daemon (no external server required)",
   "module": "github.com/murilloimparavel/gowa-cli",
   "global_flags": [
@@ -972,5 +972,33 @@
       "description": "When --json is set, errors are written to stderr as JSON",
       "fields": ["error", "type", "code", "message", "recovery"]
     }
+  },
+  "mcp": {
+    "transport": "stdio",
+    "command": "gowa",
+    "args": ["mcp"],
+    "tools": [
+      {"name": "gowa_list_chats", "description": "List recent WhatsApp chats with last message preview, unread count, and metadata"},
+      {"name": "gowa_get_chat_messages", "description": "Get messages from a specific chat by JID, with optional time range and search filters"},
+      {"name": "gowa_search_messages", "description": "Full-text search across all chats for messages matching a query"},
+      {"name": "gowa_list_contacts", "description": "List WhatsApp contacts with JID and push name"},
+      {"name": "gowa_get_contact", "description": "Search for a specific contact by name or JID"},
+      {"name": "gowa_list_groups", "description": "List all WhatsApp groups the user has joined"},
+      {"name": "gowa_get_group_info", "description": "Get detailed info about a WhatsApp group"},
+      {"name": "gowa_get_device_status", "description": "Get WhatsApp device connection status"},
+      {"name": "gowa_get_rate_limit_status", "description": "Get current rate limit counters"},
+      {"name": "gowa_get_context", "description": "Get aggregated daemon state for LLM context windows"},
+      {"name": "gowa_check_number", "description": "Check if a phone number is registered on WhatsApp"},
+      {"name": "gowa_get_privacy_level", "description": "Get the privacy access level for a JID"}
+    ],
+    "resources": [
+      {"uri": "gowa://status", "description": "Daemon and device connection status"},
+      {"uri": "gowa://chats", "description": "Recent WhatsApp chats"},
+      {"uri": "gowa://contacts", "description": "WhatsApp contacts"},
+      {"uri": "gowa://groups", "description": "WhatsApp groups"},
+      {"uri": "gowa://rate-limits", "description": "Current rate limit counters"},
+      {"uri": "gowa://context", "description": "Aggregated daemon state for LLM context"},
+      {"uri": "gowa://unread", "description": "Chats with unread messages"}
+    ]
   }
 }
