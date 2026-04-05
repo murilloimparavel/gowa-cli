@@ -101,6 +101,10 @@
 | `cmd/audit.go` | Created | W2-5 | export/purge/stats subcommands |
 | `cmd/root.go` | Modified | W2-5 | Added audit to bypass list |
 | `internal/daemon/daemon.go` | Modified | W2-5 | InitAuditHashing + EnforceRetention on startup |
+| `internal/doctor/checks.go` | Created | W2-6 | 10 health checks with PASS/WARN/FAIL + auto-fix |
+| `internal/doctor/checks_test.go` | Created | W2-6 | Tests for RunAll and HasFailures |
+| `cmd/doctor.go` | Created | W2-6 | doctor command with --fix, --json, colored output |
+| `cmd/root.go` | Modified | W2-6 | Added doctor to bypass list |
 
 **Legend:** Created | Modified | Deleted
 
@@ -115,9 +119,9 @@
 - [x] Technical approach validated (4 subagent reviews, all fixes applied)
 
 ### Testing (Update each iteration)
-- [ ] `go build ./...` passes
-- [ ] `go vet ./...` passes
-- [ ] `go test ./...` passes
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes
 - [ ] Manual verification done
 
 ### Documentation
@@ -271,6 +275,26 @@
 - [x] `go build ./...` passes
 - [x] `go vet ./...` passes
 - [x] `go test ./...` passes
+
+---
+
+---
+## 2026-04-05 - W2-6: Doctor Command — comprehensive health check with auto-fix
+
+**Status:** ✅ Complete
+
+### What was implemented
+- 10 health checks: config_readable, daemon_running, session_valid, state_intact, audit_writable, rate_limit_headroom, privacy_constraints_valid, disk_space, socket_accessible, whatsmeow_version
+- PASS/WARN/FAIL with actionable messages and fix suggestions
+- --fix flag auto-repairs state.json
+- --json outputs structured results
+- Exit code 0 if all pass, 1 if any fail
+- Human-friendly colored output (green/yellow/red)
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes (including doctor tests)
 
 ---
 

@@ -185,8 +185,8 @@
         "internal/doctor/checks.go",
         "internal/doctor/checks_test.go"
       ],
-      "passes": false,
-      "notes": "MUST add 'gowa doctor' to root.go PersistentPreRunE bypass list (like context). Use runCtx.Formatter for --json output. --fix actions use existing funcs: daemon.CleanStale(paths), safety.SaveState(path, &State{MessagesSent: []}). whatsmeow_version check: embed version string at build time via ldflags (runtime go.mod parsing is fragile). session_valid: check file exists + non-zero size (avoid opening SQLite). Execute LAST in Wave 2."
+      "passes": true,
+      "notes": "Added to bypass list. 10 health checks implemented. --fix auto-repairs state.json. whatsmeow version via build-time ldflags. session_valid checks file exists + non-zero size. Human-friendly colored output + --json mode."
     }
   ]
 }

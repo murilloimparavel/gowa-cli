@@ -61,7 +61,8 @@ Get started:
 			strings.HasPrefix(path, "gowa daemon"),
 			strings.HasPrefix(path, "gowa completion"),
 			strings.HasPrefix(path, "gowa privacy"),
-			strings.HasPrefix(path, "gowa audit"):
+			strings.HasPrefix(path, "gowa audit"),
+			path == "gowa doctor":
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
 			format := output.AutoDetect(jsonFlag, quietFlag)
