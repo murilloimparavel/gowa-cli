@@ -58,6 +58,9 @@ var daemonLogsCmd = &cobra.Command{
 func init() {
 	daemonStartCmd.Flags().Bool("foreground", false, "Run in foreground (for debugging)")
 	daemonStartCmd.Flags().String("idle-timeout", "0", "Idle timeout before auto-shutdown (0 to disable, e.g. 30m, 1h)")
+	daemonStartCmd.Flags().String("events", "", "Stream NDJSON events to stderr (comma-separated types, e.g. message.received,message.sent)")
+
+	daemonLogsCmd.Flags().Bool("events", false, "Show event log instead of daemon log")
 
 	rootCmd.AddCommand(daemonCmd)
 	daemonCmd.AddCommand(daemonStartCmd)
@@ -96,7 +99,8 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 	}
 
 	if foreground {
-		return daemon.RunForeground(paths, idleTimeout)
+		eventFilter, _ := cmd.Flags().GetString("events")
+		return daemon.RunForeground(paths, idleTimeout, eventFilter)
 	}
 
 	jsonMode, _ := cmd.Flags().GetBool("json")
@@ -244,7 +248,12 @@ func runDaemonLogs(cmd *cobra.Command, args []string) error {
 		return wrapNewPathsError(err)
 	}
 
-	f, err := os.Open(paths.Log)
+	logPath := paths.Log
+	if eventsFlag, _ := cmd.Flags().GetBool("events"); eventsFlag {
+		logPath = paths.Log + ".events"
+	}
+
+	f, err := os.Open(logPath)
 	if err != nil {
 		return &clierr.CLIError{
 			Type:     "general",
