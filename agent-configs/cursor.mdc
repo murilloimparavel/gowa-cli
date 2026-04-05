@@ -1,0 +1,41 @@
+---
+description: Rules for using gowa WhatsApp CLI
+globs: []
+alwaysApply: false
+---
+
+# GOWA CLI — WhatsApp Tool
+
+Use `gowa` to send WhatsApp messages, search chats, and manage contacts/groups.
+
+## Prerequisites
+- gowa daemon must be running: `gowa daemon start`
+- WhatsApp must be paired: `gowa pair` (one-time, interactive)
+
+## Commands
+
+| Task | Command |
+|------|---------|
+| Send text | `gowa send text --to <jid> "<msg>" --json --accept-risk` |
+| Send image | `gowa send image --to <jid> <path> --json --accept-risk` |
+| Send file | `gowa send file --to <jid> <path> --json --accept-risk` |
+| List chats | `gowa chat list --json` |
+| Search messages | `gowa chat search "<query>" --json` |
+| Chat messages | `gowa chat messages <jid> --json --limit 20` |
+| Find contact | `gowa contact search "<name>" --json` |
+| List groups | `gowa group list --json` |
+| Daemon status | `gowa daemon status --json` |
+| Dry-run | `gowa send text --to <jid> "<msg>" --dry-run --json` |
+
+## Exit codes
+- 0: Success
+- 1: General error / daemon not running
+- 2: Bad input
+- 5: Connection error
+- 6: Rate limited (wait and retry)
+- 7: Session expired (user must re-pair)
+
+## Safety
+- Rate limits: 3/min, 30/hr, 200/day (automatic)
+- Always validate with `--dry-run` before batch operations
+- `--accept-risk` is required for all send operations
