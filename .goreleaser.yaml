@@ -1,0 +1,115 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: gowa
+
+before:
+  hooks:
+    - go mod tidy
+    - go generate ./...
+    # Generate shell completions for packaging
+    - rm -rf completions && mkdir completions
+    - sh -c 'go run . completion bash > ./completions/gowa.bash'
+    - sh -c 'go run . completion zsh > ./completions/gowa.zsh'
+    - sh -c 'go run . completion fish > ./completions/gowa.fish'
+
+builds:
+  - id: gowa
+    main: .
+    binary: gowa
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.ShortCommit}}
+      - -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      # Windows ARM64 has limited adoption
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "arm64" }}arm64
+      {{- else }}{{ .Arch }}{{ end }}
+    wrap_in_directory: true
+    files:
+      - README.md
+      - LICENSE
+      - completions/*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github-native
+  sort: asc
+
+# ---------------------------------------------------------------------------
+# Homebrew Tap
+# ---------------------------------------------------------------------------
+brews:
+  - name: gowa
+    repository:
+      owner: murilloimparavel
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+    homepage: "https://github.com/murilloimparavel/gowa-cli"
+    description: "WhatsApp CLI powered by pure Go - send messages, manage groups, pair devices"
+    license: "MIT"
+    install: |
+      bin.install "gowa"
+
+      # Shell completions
+      bash_completion.install "completions/gowa.bash" => "gowa"
+      zsh_completion.install "completions/gowa.zsh" => "_gowa"
+      fish_completion.install "completions/gowa.fish"
+    test: |
+      system "#{bin}/gowa", "version"
+
+# ---------------------------------------------------------------------------
+# Scoop (Windows package manager)
+# ---------------------------------------------------------------------------
+scoops:
+  - repository:
+      owner: murilloimparavel
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Scoops
+    homepage: "https://github.com/murilloimparavel/gowa-cli"
+    description: "WhatsApp CLI powered by pure Go - send messages, manage groups, pair devices"
+    license: MIT
+
+release:
+  github:
+    owner: murilloimparavel
+    name: gowa-cli
+  draft: false
+  prerelease: auto
+  name_template: "v{{.Version}}"
+
+snapshot:
+  version_template: "{{ .Tag }}-next"

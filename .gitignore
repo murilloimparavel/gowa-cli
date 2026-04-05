@@ -4,9 +4,8 @@ gowa-cli
 gowa.exe
 dist/
 
-# Dev artifacts (Ralph loop, PRDs, progress logs, internal research)
+# Dev artifacts (Ralph loop, progress logs, internal research)
 .dev-archive/
-docs/prd/
 docs/whatsmeow-connection-flow.md
 
 # Coverage
