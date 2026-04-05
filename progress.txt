@@ -91,6 +91,15 @@
 | `internal/whatsapp/client.go` | Modified | W4-10 | Reconnect method |
 | `internal/daemon/daemon.go` | Modified | W4-10 | sync.history + sync.status RPC handlers |
 | `internal/msgstore/export.go` | Modified | W4-10 | GetSyncStats |
+| `internal/daemon/lock.go` | Modified | W4-1 | NewPathsForAccount, MigrateToAccountStructure, ListAccounts |
+| `internal/config/config.go` | Modified | W4-1 | DefaultAccount(), default_account config key |
+| `cmd/account.go` | Created | W4-1 | account add/list/use/remove subcommands |
+| `cmd/root.go` | Modified | W4-1 | --account flag, resolveAccountPaths, migration call |
+| `cmd/daemon.go` | Modified | W4-1 | Updated NewPaths → resolveAccountPaths |
+| `cmd/pair.go` | Modified | W4-1 | Updated NewPaths → resolveAccountPaths |
+| `cmd/logout.go` | Modified | W4-1 | Updated NewPaths → resolveAccountPaths |
+| `cmd/context.go` | Modified | W4-1 | Updated NewPaths → resolveAccountPaths |
+| `cmd/mcp.go` | Modified | W4-1 | Updated NewPaths → resolveAccountPaths |
 
 ---
 
@@ -168,6 +177,43 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-1: Multi-Account Support
+
+**Status:** ✅ Complete
+
+### What was implemented
+- Per-account data isolation: `~/.config/gowa/accounts/<name>/` with own session.db, messages.db, etc.
+- `NewPathsForAccount(name)` replaces `NewPaths()` throughout codebase
+- CLI: `gowa account add|list|use|remove` subcommands
+- `--account <name>` flag on all commands via `resolveAccountPaths()`
+- `MigrateToAccountStructure()` auto-migrates legacy files to `accounts/default/` on first run
+- `default_account` config key for persistent default selection
+- Each account runs its own daemon process (per-account isolation)
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/daemon/lock.go` | Modified | NewPathsForAccount, migration, ListAccounts |
+| `internal/config/config.go` | Modified | DefaultAccount, default_account key |
+| `cmd/account.go` | Created | 4 account subcommands |
+| `cmd/root.go` | Modified | --account flag, resolveAccountPaths, migration |
+| `cmd/daemon.go` | Modified | Updated to resolveAccountPaths |
+| `cmd/pair.go` | Modified | Updated to resolveAccountPaths |
+| `cmd/logout.go` | Modified | Updated to resolveAccountPaths |
+| `cmd/context.go` | Modified | Updated to resolveAccountPaths |
+| `cmd/mcp.go` | Modified | Updated to resolveAccountPaths |
+
+### Learnings
+- **Pattern:** Per-account daemon processes are simpler than multi-connection daemon
+- **Pattern:** MigrateToAccountStructure checks for legacy session.db before migrating
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-10: History Backfill on Demand

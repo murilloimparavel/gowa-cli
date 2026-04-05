@@ -70,7 +70,7 @@ func init() {
 }
 
 func runDaemonStart(cmd *cobra.Command, args []string) error {
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return wrapNewPathsError(err)
 	}
@@ -137,7 +137,7 @@ func runDaemonStart(cmd *cobra.Command, args []string) error {
 }
 
 func runDaemonStop(cmd *cobra.Command, args []string) error {
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return wrapNewPathsError(err)
 	}
@@ -162,7 +162,7 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 }
 
 func runDaemonStatus(cmd *cobra.Command, args []string) error {
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return wrapNewPathsError(err)
 	}
@@ -243,7 +243,7 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 }
 
 func runDaemonLogs(cmd *cobra.Command, args []string) error {
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return wrapNewPathsError(err)
 	}

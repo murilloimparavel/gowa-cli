@@ -38,7 +38,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 	purge, _ := cmd.Flags().GetBool("purge")
 	jsonMode, _ := cmd.Flags().GetBool("json")
 
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return &clierr.CLIError{
 			Type:     "general",

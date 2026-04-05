@@ -64,7 +64,7 @@ func runContext(cmd *cobra.Command, args []string) error {
 
 	// --- Daemon-dependent sections ---
 	var dc *daemon.Client
-	paths, pathErr := daemon.NewPaths()
+	paths, pathErr := resolveAccountPaths(cmd)
 	daemonOnline := false
 
 	if pathErr == nil {

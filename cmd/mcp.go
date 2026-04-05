@@ -41,7 +41,7 @@ func init() {
 
 func runMCP(cmd *cobra.Command, args []string) error {
 	// Connect to daemon (MCP server needs it)
-	paths, err := daemon.NewPaths()
+	paths, err := resolveAccountPaths(cmd)
 	if err != nil {
 		return &clierr.CLIError{
 			Type:     "general",

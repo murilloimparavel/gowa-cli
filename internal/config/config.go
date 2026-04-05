@@ -24,6 +24,7 @@ type Config struct {
 func New() (*Config, error) {
 	v := viper.New()
 
+	v.SetDefault("default_account", "default")
 	v.SetDefault("device_id", "")
 	v.SetDefault("output", DefaultOutput)
 	v.SetDefault("risk_accepted", false)
@@ -71,7 +72,8 @@ func New() (*Config, error) {
 	return cfg, nil
 }
 
-func (c *Config) DeviceID() string    { return c.v.GetString("device_id") }
+func (c *Config) DefaultAccount() string { return c.v.GetString("default_account") }
+func (c *Config) DeviceID() string       { return c.v.GetString("device_id") }
 func (c *Config) OutputFormat() string { return c.v.GetString("output") }
 func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }
 func (c *Config) Timeout() string      { return c.v.GetString("timeout") }

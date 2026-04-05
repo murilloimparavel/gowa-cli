@@ -53,6 +53,9 @@ Get started:
 			return nil
 		}
 
+		// Auto-migrate legacy paths to account structure on first run
+		_ = daemon.MigrateToAccountStructure()
+
 		// Bypass daemon for commands that don't need it
 		path := cmd.CommandPath()
 		switch {
@@ -66,6 +69,7 @@ Get started:
 			strings.HasPrefix(path, "gowa privacy"),
 			strings.HasPrefix(path, "gowa audit"),
 			strings.HasPrefix(path, "gowa alias"),
+			strings.HasPrefix(path, "gowa account"),
 			path == "gowa doctor":
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
@@ -145,7 +149,11 @@ Get started:
 		}
 
 		// Daemon-only mode: connect to running daemon
-		paths, pathErr := daemon.NewPaths()
+		account, _ := cmd.Flags().GetString("account")
+		if account == "" && cfg != nil {
+			account = cfg.DefaultAccount()
+		}
+		paths, pathErr := daemon.NewPathsForAccount(account)
 		if pathErr != nil {
 			return &clierr.CLIError{
 				Type:     "general",
@@ -258,6 +266,18 @@ func writeJSONError(errType string, code int, message, recovery string) {
 	_ = json.NewEncoder(os.Stderr).Encode(payload)
 }
 
+// resolveAccountPaths returns daemon paths for the current --account flag or default.
+func resolveAccountPaths(cmd *cobra.Command) (*daemon.Paths, error) {
+	account, _ := cmd.Flags().GetString("account")
+	if account == "" {
+		cfg, err := config.New()
+		if err == nil && cfg != nil {
+			account = cfg.DefaultAccount()
+		}
+	}
+	return daemon.NewPathsForAccount(account)
+}
+
 // initAliasResolver sets up the alias resolver from config aliases.
 // Aliases resolve before privacy constraint checks in parseJID.
 func initAliasResolver(cfg *config.Config) {
@@ -287,4 +307,5 @@ func init() {
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
 	rootCmd.PersistentFlags().String("timeout", "30s", "Request timeout (e.g., 10s, 1m)")
 	rootCmd.PersistentFlags().Bool("read-only", false, "Block all write operations for this invocation")
+	rootCmd.PersistentFlags().String("account", "", "Account name to use (default: from config or 'default')")
 }

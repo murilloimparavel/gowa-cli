@@ -60,7 +60,7 @@ func runPair(cmd *cobra.Command, args []string) error {
 	jsonMode, _ := cmd.Flags().GetBool("json")
 
 	// Warn if daemon is running with old session
-	if daemonPaths, pathErr := daemon.NewPaths(); pathErr == nil {
+	if daemonPaths, pathErr := resolveAccountPaths(cmd); pathErr == nil {
 		if running, _ := daemon.IsRunning(daemonPaths.PID); running {
 			fmt.Fprintln(os.Stderr, "Warning: daemon is running with old session. Restart it after pairing: gowa daemon stop && gowa daemon start")
 		}

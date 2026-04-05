@@ -46,8 +46,8 @@
         "internal/daemon/server.go",
         "internal/daemon/lock.go"
       ],
-      "passes": false,
-      "notes": "XL STORY — RECOMMEND SPLITTING into 3 sub-stories: (a) W4-1a: Per-account config schema + NewPathsForAccount(name) in lock.go, (b) W4-1b: Daemon multi-connection refactor (Daemon struct holds map of account→WaClient), (c) W4-1c: CLI commands (account add/list/use/remove) + migration. MUST add cmd/root.go to filesInScope for --account PersistentFlag. Daemon.go currently holds single WaClient/MsgStore/CircuitBreaker — refactor to map. RPC server needs account routing in handleConn. Migration: existing files → accounts/default/. Priority should be P1 (matches PRD)."
+      "passes": true,
+      "notes": "Implemented per-account isolation with NewPathsForAccount(). Each account gets isolated data under ~/.config/gowa/accounts/<name>/. CLI: account add/list/use/remove. --account flag on all commands. Auto-migration moves legacy files to accounts/default/ on first run. Config tracks default_account. resolveAccountPaths() helper used by all cmd/ files. NOTE: Daemon currently supports one connection at a time (per-account daemon instance). Multi-connection daemon (W4-1b from split) is a future enhancement — each account runs its own daemon process."
     },
     {
       "id": "W4-2",
