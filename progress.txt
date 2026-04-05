@@ -1,0 +1,108 @@
+# Ralph Progress Log
+
+> **AIOS Integration:** This log follows Dev Agent Record principles.
+> Patterns compound across iterations. File List tracks all changes.
+
+**Project:** gowa-cli Wave 2 — Safety & Privacy
+**Git:** Enabled with branch: master
+**Started:** 2026-04-05
+**Status:** In Progress
+
+---
+
+## Codebase Patterns (KEEP AT TOP)
+
+> **AIOS Principle:** Patterns discovered are shared across all iterations.
+> Ralph reads this section FIRST before implementing.
+
+### Architecture Patterns
+- Daemon architecture: CLI ← Unix Socket (JSON-RPC 2.0) → Daemon ← WebSocket → WhatsApp
+- Commands that bypass daemon (pair, logout, version, context, doctor, completion) are listed in root.go PersistentPreRunE bypass switch (lines 56-68)
+- Every new bypass command MUST be added to this switch
+- RPC handlers registered in daemon.go registerHandlers() via d.server.Register("method.name", handler)
+- Proto package is waE2E (NOT waProto) — import go.mau.fi/whatsmeow/proto/waE2E
+
+### Code Conventions
+- All commands use runCtx.Formatter for output (never write directly to stdout)
+- All errors must use clierr.CLIError{Type, Code, Message, Recovery}
+- All input validation via safety.Validate* functions
+- Config uses viper with flat keys (device_id, output, risk_accepted) and env prefix GOWA_
+- For nested config (privacy.constraints), use viper.UnmarshalKey()
+- Cobra annotations for command metadata: cmd.Annotations = map[string]string{"key": "value"}
+- Flags on leaf commands, PersistentFlags on parent/root for shared flags
+
+### Testing Patterns
+- go test ./... runs all tests
+- go vet ./... for static analysis
+- Use t.TempDir() for temp files in tests
+- Use bytes.Buffer as writer for formatter tests
+- Set NO_COLOR=1 in table formatter tests
+
+### Common Gotchas
+- whatsmeow API signatures include context.Context as first param (e.g., SendPresence(ctx, presence))
+- WaClient wrapper in internal/whatsapp/client.go may not expose all whatsmeow methods — add wrapper methods as needed
+- State file (state.json) uses gofrs/flock for concurrent access — all reads/writes must use lock pattern from state.go
+- CheckAndRecordSend takes statePath string — if adding recipient param, update all callers in daemon.go
+- Proto field names are sometimes ALL CAPS (PTT, JPEGThumbnail) — verify exact casing in waE2E proto
+
+---
+
+## Key Files Reference
+
+> Files frequently accessed or modified during Wave 2.
+
+| File | Purpose |
+|------|---------|
+| cmd/root.go | PersistentPreRunE, bypass list, global flags, RunContext |
+| cmd/send.go | Send text/image/file subcommands, --accept-risk, --dry-run |
+| cmd/group.go | Group list/info/create/leave/join/invite-link/subgroups |
+| cmd/context.go | Context command (state dump for LLM) |
+| internal/config/config.go | Viper config, env binds, config keys |
+| internal/daemon/daemon.go | Daemon lifecycle, RPC handler registration |
+| internal/daemon/server.go | JSON-RPC server, handler dispatch |
+| internal/safety/ratelimit.go | Rate limiting, CheckAndRecordSend, GetRateStatus |
+| internal/safety/state.go | State persistence (JSON + flock) |
+| internal/safety/audit.go | Audit log (JSONL, rotation) |
+| internal/whatsapp/client.go | WaClient wrapper over whatsmeow |
+
+---
+
+## File List (Cumulative)
+
+> **AIOS Principle:** Track ALL files created/modified/deleted.
+
+| File | Action | Story | Description |
+|------|--------|-------|-------------|
+| | | | |
+
+**Legend:** Created | Modified | Deleted
+
+---
+
+## Quality Gates Status
+
+> Check each gate as it passes. Story not complete until ALL pass.
+
+### Pre-Implementation
+- [x] PRD approved
+- [x] Technical approach validated (4 subagent reviews, all fixes applied)
+
+### Testing (Update each iteration)
+- [ ] `go build ./...` passes
+- [ ] `go vet ./...` passes
+- [ ] `go test ./...` passes
+- [ ] Manual verification done
+
+### Documentation
+- [ ] README updated (if needed)
+
+---
+
+## Session Log
+
+> **AIOS Principle:** Each story completion is logged with full context.
+> Ralph APPENDS to this section after each story.
+
+---
+
+*Last Updated: 2026-04-05*

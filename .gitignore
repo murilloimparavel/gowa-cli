@@ -7,6 +7,9 @@ dist/
 # Dev artifacts (Ralph loop, progress logs, internal research)
 .dev-archive/
 docs/whatsmeow-connection-flow.md
+handoff.md
+.ralph-branch
+archive/
 
 # Coverage
 coverage.out
