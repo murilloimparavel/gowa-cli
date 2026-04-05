@@ -3,7 +3,7 @@
 > **AIOS Integration:** This log follows Dev Agent Record principles.
 > Patterns compound across iterations. File List tracks all changes.
 
-**Project:** gowa-cli Wave 2 — Safety & Privacy
+**Project:** gowa-cli Wave 3 — Agent Integration
 **Git:** Enabled with branch: master
 **Started:** 2026-04-05
 **Status:** In Progress
@@ -12,290 +12,146 @@
 
 ## Codebase Patterns (KEEP AT TOP)
 
-> **AIOS Principle:** Patterns discovered are shared across all iterations.
 > Ralph reads this section FIRST before implementing.
 
 ### Architecture Patterns
 - Daemon architecture: CLI ← Unix Socket (JSON-RPC 2.0) → Daemon ← WebSocket → WhatsApp
-- Commands that bypass daemon (pair, logout, version, context, doctor, completion) are listed in root.go PersistentPreRunE bypass switch (lines 56-68)
-- Every new bypass command MUST be added to this switch
+- Commands bypassing daemon listed in root.go PersistentPreRunE bypass switch (pair, logout, version, context, doctor, privacy, completion)
 - RPC handlers registered in daemon.go registerHandlers() via d.server.Register("method.name", handler)
 - Proto package is waE2E (NOT waProto) — import go.mau.fi/whatsmeow/proto/waE2E
+- MCP server connects to daemon via Unix socket client, NOT directly to WhatsApp
+- Privacy constraints enforced at daemon RPC layer — MCP inherits automatically
+- Read-only mode uses Cobra annotations: cmd.Annotations = map[string]string{"gowa:write": "true"}
 
 ### Code Conventions
 - All commands use runCtx.Formatter for output (never write directly to stdout)
 - All errors must use clierr.CLIError{Type, Code, Message, Recovery}
 - All input validation via safety.Validate* functions
-- Config uses viper with flat keys (device_id, output, risk_accepted) and env prefix GOWA_
-- For nested config (privacy.constraints), use viper.UnmarshalKey()
-- Cobra annotations for command metadata: cmd.Annotations = map[string]string{"key": "value"}
+- Config uses viper with flat keys and env prefix GOWA_
+- For nested config use viper.UnmarshalKey()
 - Flags on leaf commands, PersistentFlags on parent/root for shared flags
+- CheckAndRecordSend(statePath, recipient string) — always pass recipient for per-JID tracking
 
 ### Testing Patterns
 - go test ./... runs all tests
-- go vet ./... for static analysis
-- Use t.TempDir() for temp files in tests
+- Use t.TempDir() for temp files
 - Use bytes.Buffer as writer for formatter tests
 - Set NO_COLOR=1 in table formatter tests
 
-### Common Gotchas
-- whatsmeow API signatures include context.Context as first param (e.g., SendPresence(ctx, presence))
-- WaClient wrapper in internal/whatsapp/client.go may not expose all whatsmeow methods — add wrapper methods as needed
-- State file (state.json) uses gofrs/flock for concurrent access — all reads/writes must use lock pattern from state.go
-- CheckAndRecordSend takes statePath string — if adding recipient param, update all callers in daemon.go
-- Proto field names are sometimes ALL CAPS (PTT, JPEGThumbnail) — verify exact casing in waE2E proto
+### MCP Patterns (from Wave 3)
+- MCP server uses stdio transport — all output to stdout is protocol, use stderr for logs
+- MCP tools use mcp-go builder pattern: mcp.NewTool("name", mcp.WithString("param", mcp.Required()))
+- MCP resources use ReadResourceRequest (not bare URI string) — access URI via req.Params.URI
+- MCP server connects to daemon via daemon.Client, same as CLI commands
+- Tool naming convention: gowa_{verb}_{noun} (e.g., gowa_list_chats, gowa_get_context)
+- callDaemon() helper wraps daemon.Client.Call() and extracts result/error for clean tool handlers
 
----
+### Common Gotchas (from Wave 2)
+- whatsmeow API signatures include context.Context as first param
+- WaClient wrapper may not expose all whatsmeow methods — add wrapper as needed
+- Proto field names sometimes ALL CAPS: PTT (not Ptt), JPEGThumbnail (not JpegThumbnail)
+- Cobra annotations are static — conditional writes need runtime check in RunE
+- viper.UnmarshalKey requires mapstructure tags for nested config structs
+- Bypassed commands need separate read-only check since they return before main check
+- Enforcement at daemon RPC level means MCP and CLI both inherit constraints automatically
+- For sending edits: use ProtocolMessage.EditedMessage (NOT Message.EditedMessage which is for receiving)
+- For sending revoke: ProtocolMessage{Type: REVOKE}
+- CanonicalUrl does NOT exist in ExtendedTextMessage — use MatchedText instead
+- Import waCommon for MessageKey: go.mau.fi/whatsmeow/proto/waCommon
 
-## Key Files Reference
-
-> Files frequently accessed or modified during Wave 2.
+### Key Files Reference
 
 | File | Purpose |
 |------|---------|
 | cmd/root.go | PersistentPreRunE, bypass list, global flags, RunContext |
-| cmd/send.go | Send text/image/file subcommands, --accept-risk, --dry-run |
-| cmd/group.go | Group list/info/create/leave/join/invite-link/subgroups |
+| cmd/send.go | Send text/image/file, --accept-risk, --dry-run, --no-presence |
 | cmd/context.go | Context command (state dump for LLM) |
-| internal/config/config.go | Viper config, env binds, config keys |
-| internal/daemon/daemon.go | Daemon lifecycle, RPC handler registration |
+| internal/config/config.go | Viper config, env binds, all config keys |
+| internal/daemon/daemon.go | Daemon lifecycle, RPC handler registration, privacy enforcement |
 | internal/daemon/server.go | JSON-RPC server, handler dispatch |
+| internal/daemon/client.go | RPC client (NewClient, Call method) |
 | internal/safety/ratelimit.go | Rate limiting, CheckAndRecordSend, GetRateStatus |
-| internal/safety/state.go | State persistence (JSON + flock) |
-| internal/safety/audit.go | Audit log (JSONL, rotation) |
+| internal/safety/audit.go | Audit log with JID hashing, export/purge/stats |
 | internal/whatsapp/client.go | WaClient wrapper over whatsmeow |
+| internal/whatsapp/presence.go | Presence simulation (online→composing→delay→send→paused→offline) |
+| internal/privacy/constraints.go | ConstraintEngine (exact>prefix>suffix>wildcard>default) |
+| internal/output/formatter.go | Formatter interface, New() factory, FilterFields |
 
 ---
 
 ## File List (Cumulative)
 
-> **AIOS Principle:** Track ALL files created/modified/deleted.
-
 | File | Action | Story | Description |
 |------|--------|-------|-------------|
-| `internal/config/config.go` | Modified | W2-1 | Added read_only config key, env bind, ReadOnly() accessor |
-| `cmd/root.go` | Modified | W2-1 | Added --read-only persistent flag, read-only check in PersistentPreRunE (bypass + non-bypass), isReadOnly() helper |
-| `cmd/send.go` | Modified | W2-1 | Added gowa:write annotation to sendTextCmd, sendImageCmd, sendFileCmd |
-| `cmd/group.go` | Modified | W2-1 | Added gowa:write annotation to groupCreateCmd, groupLeaveCmd, groupJoinCmd; runtime read-only check for invite-link --reset |
-| `cmd/logout.go` | Modified | W2-1 | Added gowa:write annotation to logoutCmd |
-| `cmd/context.go` | Modified | W2-1 | Added read_only to config section output |
-| `internal/privacy/constraints.go` | Created | W2-2 | ConstraintEngine with pattern matching (exact/prefix/suffix/wildcard) |
-| `internal/privacy/constraints_test.go` | Created | W2-2 | Tests for ConstraintEngine (6 test functions) |
-| `internal/config/config.go` | Modified | W2-2 | Added privacy.default, privacy.constraints config + PrivacyEngine() |
-| `cmd/privacy.go` | Created | W2-2 | privacy list/set/check commands |
-| `cmd/root.go` | Modified | W2-2 | Added gowa privacy to bypass list |
-| `internal/daemon/daemon.go` | Modified | W2-2 | Privacy enforcement: send pre-check, list/search post-filtering |
-| `internal/whatsapp/presence.go` | Created | W2-3 | SimulatePresence + FinishPresence with human-like delays |
-| `internal/whatsapp/client.go` | Modified | W2-3 | Added SetPresence wrapper method |
-| `internal/config/config.go` | Modified | W2-3 | Added safety.auto_presence config key + AutoPresence() |
-| `cmd/send.go` | Modified | W2-3 | Added --no-presence flag, SetNoPresence wiring |
-| `cmd/context.go` | Modified | W2-3 | Added auto_presence to config section |
-| `internal/service/messenger.go` | Modified | W2-3 | Added SetNoPresence, no_presence param in RPC calls |
-| `internal/daemon/daemon.go` | Modified | W2-3 | Replaced basic typing with SimulatePresence/FinishPresence |
-| `internal/safety/state.go` | Modified | W2-4 | Added Recipients map to State, CleanExpiredEntries for per-recipient |
-| `internal/safety/ratelimit.go` | Modified | W2-4 | Per-recipient limits, CheckAndRecordSend(statePath, recipient), GetRateStatus with top-10 |
-| `internal/safety/ratelimit_test.go` | Modified | W2-4 | Updated CheckAndRecordSend calls with recipient param |
-| `internal/daemon/daemon.go` | Modified | W2-4 | Pass p.To to CheckAndRecordSend in all send handlers |
-| `internal/safety/audit.go` | Modified | W2-5 | HashJID, LoadOrCreateSalt, InitAuditHashing, ReadAuditEntries, PurgeAuditBefore, EnforceRetention, ComputeAuditStats |
-| `internal/config/config.go` | Modified | W2-5 | audit.hash_recipients, audit.retention_days config |
-| `cmd/audit.go` | Created | W2-5 | export/purge/stats subcommands |
-| `cmd/root.go` | Modified | W2-5 | Added audit to bypass list |
-| `internal/daemon/daemon.go` | Modified | W2-5 | InitAuditHashing + EnforceRetention on startup |
-| `internal/doctor/checks.go` | Created | W2-6 | 10 health checks with PASS/WARN/FAIL + auto-fix |
-| `internal/doctor/checks_test.go` | Created | W2-6 | Tests for RunAll and HasFailures |
-| `cmd/doctor.go` | Created | W2-6 | doctor command with --fix, --json, colored output |
-| `cmd/root.go` | Modified | W2-6 | Added doctor to bypass list |
-
-**Legend:** Created | Modified | Deleted
+| `cmd/mcp.go` | Created | W3-1 | Cobra command for `gowa mcp` — starts MCP server on stdio |
+| `internal/mcp/server.go` | Created | W3-1 | MCP server setup, helpers (callDaemon, jsonResult, errResult) |
+| `internal/mcp/tools_read.go` | Created | W3-1 | 12 read tools registered with mcp-go |
+| `internal/mcp/resources.go` | Created | W3-1 | 7 gowa:// resources |
+| `internal/daemon/daemon.go` | Modified | W3-1 | Added 3 RPCs: check.number, daemon.context, privacy.check |
+| `cmd/root.go` | Modified | W3-1 | Added `gowa mcp` to PersistentPreRunE bypass list |
+| `go.mod` | Modified | W3-1 | Added github.com/mark3labs/mcp-go v0.47.0 |
+| `go.sum` | Modified | W3-1 | Updated checksums for mcp-go + deps |
+| `gowa.tools.json` | Modified | W3-1 | Added MCP section with 12 tools + 7 resources, bumped version to 0.9.0 |
+| `internal/mcp/tools_write.go` | Created | W3-2 | 3 write tools (send_text, send_image, send_file) + read-only check |
+| `internal/mcp/server.go` | Modified | W3-2 | Added registerWriteTools call |
+| `internal/mcp/tools_group.go` | Created | W3-3 | 4 group tools (create, leave, invite-link, join) |
+| `internal/mcp/server.go` | Modified | W3-3 | Added registerGroupTools call |
 
 ---
 
 ## Quality Gates Status
 
-> Check each gate as it passes. Story not complete until ALL pass.
-
-### Pre-Implementation
 - [x] PRD approved
-- [x] Technical approach validated (4 subagent reviews, all fixes applied)
-
-### Testing (Update each iteration)
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes
-- [ ] Manual verification done
-
-### Documentation
-- [ ] README updated (if needed)
+- [x] Technical approach validated (4 subagent reviews)
 
 ---
 
 ## Session Log
 
-> **AIOS Principle:** Each story completion is logged with full context.
-> Ralph APPENDS to this section after each story.
-
 ---
+## 2026-04-05 - W3-1: MCP Server Read Tools — 12 tools + 7 resources via stdio transport
 
----
-## 2026-04-05 - W2-1: Read-Only Mode — config + annotation-based write blocking
-
-**Status:** ✅ Complete
+**Status:** Complete
 
 ### What was implemented
-- Config key `read_only` (env: `GOWA_READ_ONLY`, flag: `--read-only`) blocks all write operations
-- Cobra annotation `gowa:write: "true"` on leaf write commands: sendText, sendImage, sendFile, groupCreate, groupLeave, groupJoin, logout
-- PersistentPreRunE checks annotation + config/flag, returns CLIError exit 2 if write in read-only
-- Bypassed write commands (logout) also checked in bypass block
-- groupInviteLinkCmd --reset has runtime check in RunE (conditional write)
-- `gowa context` shows `read_only: true/false` in config section
-
-### Files Changed
-| File | Action | Description |
-|------|--------|-------------|
-| `internal/config/config.go` | Modified | read_only default, env bind, ReadOnly() |
-| `cmd/root.go` | Modified | --read-only flag, annotation check, isReadOnly() |
-| `cmd/send.go` | Modified | gowa:write on 3 leaf commands |
-| `cmd/group.go` | Modified | gowa:write on 3 commands + invite-link runtime check |
-| `cmd/logout.go` | Modified | gowa:write annotation |
-| `cmd/context.go` | Modified | read_only in config section |
+- MCP server via `gowa mcp` command using mark3labs/mcp-go v0.47.0 (stdio transport)
+- 12 read tools: gowa_list_chats, gowa_get_chat_messages, gowa_search_messages, gowa_list_contacts, gowa_get_contact, gowa_list_groups, gowa_get_group_info, gowa_get_device_status, gowa_get_rate_limit_status, gowa_get_context, gowa_check_number, gowa_get_privacy_level
+- 7 gowa:// resources: status, chats, contacts, groups, rate-limits, context, unread
+- 3 new daemon RPCs: check.number (IsOnWhatsApp), daemon.context (aggregated state), privacy.check (per-JID level)
+- MCP command bypasses root PersistentPreRunE and manages its own daemon connection
+- All tools return structured JSON via mcp-go's NewToolResultJSON
+- Privacy constraints inherited automatically via daemon RPC layer
 
 ### Learnings
-- **Pattern:** Bypassed commands need separate read-only check since they return before the main check
-- **Pattern:** Conditional write commands (invite-link --reset) need runtime check in RunE, not annotation
-- **Gotcha:** Cobra annotations are static — can't conditionally annotate based on flags
+- **Pattern:** mcp-go v0.47.0 ResourceHandlerFunc takes `mcp.ReadResourceRequest` not `(ctx, uri string)` — docs/examples were outdated
+- **Pattern:** MCP command needs daemon bypass in root.go + its own daemon client setup (similar to context command)
+- **Gotcha:** TextResourceContents must be returned in a `[]mcp.ResourceContents` slice
 
 ### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes
-
+- [x] build passes (`go build ./...`)
+- [x] vet passes (`go vet ./...`)
+- [x] tests pass (`go test ./...`)
 ---
-## 2026-04-05 - W2-2: Privacy Constraints — per-JID access control with pattern matching
+## 2026-04-05 - W3-2: MCP Server Write Tools — Phase A (3 of 6 tools)
 
-**Status:** ✅ Complete
+**Status:** Complete (Phase A)
 
 ### What was implemented
-- ConstraintEngine in `internal/privacy/` with pattern matching (exact > prefix > suffix > wildcard)
-- Config section `privacy.default` + `privacy.constraints` with viper UnmarshalKey
-- `gowa privacy list|set|check` commands (bypass daemon, config-only)
-- Daemon-side enforcement: pre-handler check blocks send to read/none JIDs, post-handler filtering removes none-level entries from chat.list, chat.messages, chat.search, contact.list, contact.search
-
-### Files Changed
-| File | Action | Description |
-|------|--------|-------------|
-| `internal/privacy/constraints.go` | Created | ConstraintEngine, Level types, pattern matching |
-| `internal/privacy/constraints_test.go` | Created | 6 test functions covering all match patterns |
-| `internal/config/config.go` | Modified | Privacy config defaults + PrivacyEngine() builder |
-| `cmd/privacy.go` | Created | list/set/check subcommands |
-| `cmd/root.go` | Modified | Added privacy to bypass list |
-| `internal/daemon/daemon.go` | Modified | Privacy engine init + enforcement in 8 RPC handlers |
+- 3 write tools: gowa_send_text, gowa_send_image, gowa_send_file
+- Read-only mode check via config.New().ReadOnly() — blocks all writes
+- dry_run parameter on all write tools — validates without sending
+- Phase B (send_reaction, edit_message, delete_message) deferred to W3-4/W3-5
 
 ### Learnings
-- **Pattern:** Enforcement at daemon RPC level means MCP and CLI both inherit constraints automatically
-- **Pattern:** Post-handler filtering is cleaner than modifying store queries for privacy
-- **Gotcha:** viper.UnmarshalKey requires mapstructure tags on structs for nested config
+- **Pattern:** Read-only enforcement for MCP is at the tool handler level (checkReadOnly), not cobra annotation
+- **Pattern:** Write tools check read-only FIRST, then validate params, then dry_run check, then call daemon
 
 ### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes (including 6 new privacy tests)
-
----
-
----
-## 2026-04-05 - W2-3: Auto-Presence Simulation — human-like typing indicators
-
-**Status:** ✅ Complete
-
-### What was implemented
-- SimulatePresence/FinishPresence in internal/whatsapp/presence.go (online→composing→delay→send→paused→delay→offline)
-- SetPresence wrapper on WaClient for global presence control
-- Config `safety.auto_presence: true` (default), shown in `gowa context`
-- `--no-presence` flag on sendCmd.PersistentFlags, passed to daemon via `no_presence` RPC param
-- Replaced basic 1.5s typing indicator in daemon with full presence simulation in all 3 send handlers
-- Typing delay formula: max(2s, min(len(msg)/50, 15s))
-
-### Files Changed
-| File | Action | Description |
-|------|--------|-------------|
-| `internal/whatsapp/presence.go` | Created | SimulatePresence, FinishPresence, typingDelay |
-| `internal/whatsapp/client.go` | Modified | SetPresence wrapper |
-| `internal/config/config.go` | Modified | safety.auto_presence config + accessor |
-| `cmd/send.go` | Modified | --no-presence flag |
-| `cmd/context.go` | Modified | auto_presence in config section |
-| `internal/service/messenger.go` | Modified | SetNoPresence + no_presence in RPC params |
-| `internal/daemon/daemon.go` | Modified | Full presence simulation in send handlers |
-
-### Learnings
-- **Pattern:** Presence state managed as 2-phase (Simulate before, Finish after) to keep send in caller control
-- **Pattern:** Pass CLI-side flags to daemon via RPC params (no_presence) rather than env or config reload
-- **Gotcha:** Increased send.text timeout from 30s to 60s to accommodate max 15s typing delay
-
-### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes
-
----
-
----
-## 2026-04-05 - W2-4: Per-Recipient Rate Limiting — per-JID send quotas
-
-**Status:** ✅ Complete
-
-### What was implemented
-- State schema extended with `Recipients map[string][]string` for per-JID tracking
-- `CheckAndRecordSend(statePath, recipient)` — updated signature with per-recipient checks after global
-- Per-recipient limits: 5/hr, 20/day (DefaultPerRecipientLimits)
-- Unique recipients/day: 50 limit
-- CleanExpiredEntries cleans per-recipient timestamps, deletes empty keys
-- GetRateStatus includes unique_recipients_day, top 10 recipients by send count
-
-### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes
-
----
-
----
-## 2026-04-05 - W2-5: Enhanced Audit Log — JID hashing + export/purge/stats
-
-**Status:** ✅ Complete
-
-### What was implemented
-- JID hashing with sha256(jid + salt), salt auto-generated at ~/.config/gowa/audit.salt
-- InitAuditHashing/DisableAuditHashing for package-level hash config
-- ReadAuditEntries, PurgeAuditBefore, EnforceRetention, ComputeAuditStats
-- `gowa audit export --format jsonl|csv|json`, `gowa audit purge --before --confirm`, `gowa audit stats`
-- Config `audit.hash_recipients: true`, `audit.retention_days: 90`
-- Daemon enforces retention on startup
-
-### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes
-
----
-
----
-## 2026-04-05 - W2-6: Doctor Command — comprehensive health check with auto-fix
-
-**Status:** ✅ Complete
-
-### What was implemented
-- 10 health checks: config_readable, daemon_running, session_valid, state_intact, audit_writable, rate_limit_headroom, privacy_constraints_valid, disk_space, socket_accessible, whatsmeow_version
-- PASS/WARN/FAIL with actionable messages and fix suggestions
-- --fix flag auto-repairs state.json
-- --json outputs structured results
-- Exit code 0 if all pass, 1 if any fail
-- Human-friendly colored output (green/yellow/red)
-
-### Validation
-- [x] `go build ./...` passes
-- [x] `go vet ./...` passes
-- [x] `go test ./...` passes (including doctor tests)
-
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
 ---
 
 *Last Updated: 2026-04-05*
+
+## COMPLETED: 2026-04-05
