@@ -28,6 +28,7 @@ type RunContext struct {
 	Formatter    output.Formatter
 	Messenger    service.Messenger
 	DaemonClient *daemon.Client
+	Fields       []string // --fields comma-separated field selection
 }
 
 var runCtx = &RunContext{}
@@ -66,8 +67,12 @@ Get started:
 			path == "gowa doctor":
 			jsonFlag, _ := cmd.Flags().GetBool("json")
 			quietFlag, _ := cmd.Flags().GetBool("quiet")
-			format := output.AutoDetect(jsonFlag, quietFlag)
+			outputFlag, _ := cmd.Flags().GetString("output")
+			format := output.AutoDetectWithOutput(jsonFlag, quietFlag, outputFlag)
 			runCtx.Formatter = output.New(format, os.Stdout)
+			if fieldsStr, _ := cmd.Flags().GetString("fields"); fieldsStr != "" {
+				runCtx.Fields = parseFieldsFlag(fieldsStr)
+			}
 
 			// Read-only check for bypassed write commands (e.g., logout)
 			if cmd.Annotations["gowa:write"] == "true" {
@@ -124,11 +129,15 @@ Get started:
 
 		jsonFlag, _ := cmd.Flags().GetBool("json")
 		quietFlag, _ := cmd.Flags().GetBool("quiet")
-		format := output.AutoDetect(jsonFlag, quietFlag)
+		outputFlag, _ := cmd.Flags().GetString("output")
+		format := output.AutoDetectWithOutput(jsonFlag, quietFlag, outputFlag)
 		f := output.New(format, os.Stdout)
 
 		runCtx.Config = cfg
 		runCtx.Formatter = f
+		if fieldsStr, _ := cmd.Flags().GetString("fields"); fieldsStr != "" {
+			runCtx.Fields = parseFieldsFlag(fieldsStr)
+		}
 
 		// Daemon-only mode: connect to running daemon
 		paths, pathErr := daemon.NewPaths()
@@ -187,6 +196,20 @@ func isReadOnly(cmd *cobra.Command) bool {
 	return runCtx.Config != nil && runCtx.Config.ReadOnly()
 }
 
+// parseFieldsFlag splits a comma-separated fields string into a slice,
+// trimming whitespace from each field name.
+func parseFieldsFlag(s string) []string {
+	parts := strings.Split(s, ",")
+	var fields []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			fields = append(fields, p)
+		}
+	}
+	return fields
+}
+
 func SetVersion(version, commit, date string) {
 	cliVersion = version
 	cliCommit = commit
@@ -231,8 +254,10 @@ func writeJSONError(errType string, code int, message, recovery string) {
 }
 
 func init() {
-	rootCmd.PersistentFlags().Bool("json", false, "Output in JSON format")
-	rootCmd.PersistentFlags().Bool("quiet", false, "Minimal output (bare values)")
+	rootCmd.PersistentFlags().Bool("json", false, "Output in JSON format (alias for --output json)")
+	rootCmd.PersistentFlags().Bool("quiet", false, "Minimal output (alias for --output quiet)")
+	rootCmd.PersistentFlags().String("output", "", "Output format: table, json, quiet, jsonl, csv, tsv")
+	rootCmd.PersistentFlags().String("fields", "", "Comma-separated list of fields to include in output")
 	rootCmd.PersistentFlags().String("device", "", "Device JID override")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
 	rootCmd.PersistentFlags().String("timeout", "30s", "Request timeout (e.g., 10s, 1m)")

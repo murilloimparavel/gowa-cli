@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -606,5 +607,227 @@ func TestFilterColumns_NoMatch(t *testing.T) {
 	filtered := FilterColumns(columns, []string{"nonexistent"})
 	if len(filtered) != 2 {
 		t.Errorf("no-match should return original columns, got %d", len(filtered))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// JSONLFormatter
+// ---------------------------------------------------------------------------
+
+func TestJSONLFormatter_Format(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("jsonl", &buf)
+
+	data := []map[string]interface{}{
+		{"id": "1", "name": "Alpha"},
+		{"id": "2", "name": "Beta"},
+	}
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+	}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %v", len(lines), lines)
+	}
+
+	// Each line must be valid JSON
+	for i, line := range lines {
+		var m map[string]interface{}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Errorf("line %d is not valid JSON: %v", i, err)
+		}
+	}
+}
+
+func TestJSONLFormatter_FormatNil(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("jsonl", &buf)
+
+	if err := f.Format(nil, nil); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("expected empty output for nil data, got: %s", buf.String())
+	}
+}
+
+func TestJSONLFormatter_FormatSingle(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("jsonl", &buf)
+
+	data := map[string]string{"id": "123", "status": "ok"}
+	if err := f.FormatSingle(data); err != nil {
+		t.Fatalf("FormatSingle error: %v", err)
+	}
+
+	// Should be one line of valid JSON
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 line, got %d", len(lines))
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(lines[0]), &m); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if m["id"] != "123" {
+		t.Errorf("expected id=123, got %s", m["id"])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// CSVFormatter
+// ---------------------------------------------------------------------------
+
+func TestCSVFormatter_Format(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("csv", &buf)
+
+	data := []map[string]interface{}{
+		{"id": "1", "name": "Alpha"},
+		{"id": "2", "name": "Beta"},
+	}
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+	}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (header + 2 rows), got %d: %v", len(lines), lines)
+	}
+	if lines[0] != "ID,NAME" {
+		t.Errorf("expected header 'ID,NAME', got %q", lines[0])
+	}
+	if lines[1] != "1,Alpha" {
+		t.Errorf("expected '1,Alpha', got %q", lines[1])
+	}
+}
+
+func TestCSVFormatter_FormatSingle(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("csv", &buf)
+
+	data := map[string]interface{}{"id": "42", "status": "ok"}
+	if err := f.FormatSingle(data); err != nil {
+		t.Fatalf("FormatSingle error: %v", err)
+	}
+
+	out := buf.String()
+	// Should have header + data row
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %v", len(lines), lines)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TSVFormatter
+// ---------------------------------------------------------------------------
+
+func TestTSVFormatter_Format(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("tsv", &buf)
+
+	data := []map[string]interface{}{
+		{"id": "1", "name": "Alpha"},
+		{"id": "2", "name": "Beta"},
+	}
+	columns := []Column{
+		{Name: "ID", Field: "id"},
+		{Name: "NAME", Field: "name"},
+	}
+
+	if err := f.Format(data, columns); err != nil {
+		t.Fatalf("Format error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (header + 2 rows), got %d: %v", len(lines), lines)
+	}
+	if lines[0] != "ID\tNAME" {
+		t.Errorf("expected header 'ID\\tNAME', got %q", lines[0])
+	}
+	if lines[1] != "1\tAlpha" {
+		t.Errorf("expected '1\\tAlpha', got %q", lines[1])
+	}
+}
+
+func TestTSVFormatter_FormatSingle(t *testing.T) {
+	var buf bytes.Buffer
+	f := New("tsv", &buf)
+
+	data := map[string]interface{}{"id": "42", "status": "ok"}
+	if err := f.FormatSingle(data); err != nil {
+		t.Fatalf("FormatSingle error: %v", err)
+	}
+
+	out := buf.String()
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %v", len(lines), lines)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// AutoDetectWithOutput
+// ---------------------------------------------------------------------------
+
+func TestAutoDetectWithOutput_OutputFlag(t *testing.T) {
+	tests := []struct {
+		json   bool
+		quiet  bool
+		output string
+		want   string
+	}{
+		{true, false, "csv", "json"},       // --json takes precedence
+		{false, true, "jsonl", "quiet"},     // --quiet takes precedence over --output
+		{false, false, "jsonl", "jsonl"},    // --output used
+		{false, false, "csv", "csv"},        // --output used
+		{false, false, "tsv", "tsv"},        // --output used
+		{false, false, "table", "table"},    // --output used
+	}
+
+	for _, tt := range tests {
+		got := AutoDetectWithOutput(tt.json, tt.quiet, tt.output)
+		if got != tt.want {
+			t.Errorf("AutoDetectWithOutput(%v, %v, %q) = %q, want %q",
+				tt.json, tt.quiet, tt.output, got, tt.want)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// New() factory — new formats
+// ---------------------------------------------------------------------------
+
+func TestNew_ReturnsCorrectTypeNewFormats(t *testing.T) {
+	var buf bytes.Buffer
+
+	formats := map[string]string{
+		"jsonl": "*output.JSONLFormatter",
+		"csv":   "*output.CSVFormatter",
+		"tsv":   "*output.TSVFormatter",
+	}
+	for format, expected := range formats {
+		f := New(format, &buf)
+		if f == nil {
+			t.Errorf("New(%q) returned nil", format)
+			continue
+		}
+		got := fmt.Sprintf("%T", f)
+		if got != expected {
+			t.Errorf("New(%q) = %s, want %s", format, got, expected)
+		}
 	}
 }

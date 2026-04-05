@@ -1,9 +1,6 @@
 # Ralph Progress Log
 
-> **AIOS Integration:** This log follows Dev Agent Record principles.
-> Patterns compound across iterations. File List tracks all changes.
-
-**Project:** gowa-cli Wave 3 — Agent Integration
+**Project:** gowa-cli Wave 4 — Feature Parity & Beyond
 **Git:** Enabled with branch: master
 **Started:** 2026-04-05
 **Status:** In Progress
@@ -12,146 +9,98 @@
 
 ## Codebase Patterns (KEEP AT TOP)
 
-> Ralph reads this section FIRST before implementing.
-
 ### Architecture Patterns
-- Daemon architecture: CLI ← Unix Socket (JSON-RPC 2.0) → Daemon ← WebSocket → WhatsApp
-- Commands bypassing daemon listed in root.go PersistentPreRunE bypass switch (pair, logout, version, context, doctor, privacy, completion)
-- RPC handlers registered in daemon.go registerHandlers() via d.server.Register("method.name", handler)
-- Proto package is waE2E (NOT waProto) — import go.mau.fi/whatsmeow/proto/waE2E
-- MCP server connects to daemon via Unix socket client, NOT directly to WhatsApp
-- Privacy constraints enforced at daemon RPC layer — MCP inherits automatically
-- Read-only mode uses Cobra annotations: cmd.Annotations = map[string]string{"gowa:write": "true"}
+- Daemon: CLI ← Unix Socket (JSON-RPC 2.0) → Daemon ← WebSocket → WhatsApp
+- Bypass list in root.go PersistentPreRunE: pair, logout, version, context, doctor, privacy, completion, mcp
+- RPC: d.server.Register("method.name", handler) in daemon.go registerHandlers()
+- Proto: waE2E (NOT waProto). Import waCommon for MessageKey
+- MCP server connects to daemon via client, inherits safety + privacy
+- Read-only: Cobra annotations gowa:write on leaf commands, checked in PersistentPreRunE
+- Privacy: enforced at daemon RPC layer (pre-check for sends, post-filter for lists)
 
 ### Code Conventions
-- All commands use runCtx.Formatter for output (never write directly to stdout)
-- All errors must use clierr.CLIError{Type, Code, Message, Recovery}
-- All input validation via safety.Validate* functions
-- Config uses viper with flat keys and env prefix GOWA_
-- For nested config use viper.UnmarshalKey()
-- Flags on leaf commands, PersistentFlags on parent/root for shared flags
-- CheckAndRecordSend(statePath, recipient string) — always pass recipient for per-JID tracking
+- Output: runCtx.Formatter (never stdout directly). Errors: clierr.CLIError
+- Validation: safety.Validate* functions. Config: viper + GOWA_ env prefix
+- Rate limit: CheckAndRecordSend(statePath, recipient) — always pass recipient
+- Nested config: viper.UnmarshalKey() with mapstructure tags
+- MCP tools: mcp.NewTool("name", mcp.WithString("param", mcp.Required()))
+- MCP helpers: callDaemon(), jsonResult(), errResult(), checkReadOnly()
 
-### Testing Patterns
-- go test ./... runs all tests
-- Use t.TempDir() for temp files
-- Use bytes.Buffer as writer for formatter tests
-- Set NO_COLOR=1 in table formatter tests
+### Common Gotchas (Waves 1-3)
+- whatsmeow API: context.Context as first param always
+- Proto fields: PTT (all caps), JPEGThumbnail (all caps JPEG), MatchedText (NOT CanonicalUrl)
+- Edit: ProtocolMessage.EditedMessage for SENDING, Message.EditedMessage for RECEIVING
+- Revoke: ProtocolMessage{Type: REVOKE}
+- W4-1 is XL — recommend splitting into sub-stories
+- W4-10: RequestHistorySyncOnDemand() does NOT exist — use reconnection pattern
+- W4-6, W4-7, W4-9 share prereq: daemon must store raw_json proto in msgstore
+- parseJID() is unexported — add SetAliasResolver for W4-3
+- appstate.BuildArchive requires lastMsgTimestamp + lastMsgKey params
 
-### MCP Patterns (from Wave 3)
-- MCP server uses stdio transport — all output to stdout is protocol, use stderr for logs
-- MCP tools use mcp-go builder pattern: mcp.NewTool("name", mcp.WithString("param", mcp.Required()))
-- MCP resources use ReadResourceRequest (not bare URI string) — access URI via req.Params.URI
-- MCP server connects to daemon via daemon.Client, same as CLI commands
-- Tool naming convention: gowa_{verb}_{noun} (e.g., gowa_list_chats, gowa_get_context)
-- callDaemon() helper wraps daemon.Client.Call() and extracts result/error for clean tool handlers
-
-### Common Gotchas (from Wave 2)
-- whatsmeow API signatures include context.Context as first param
-- WaClient wrapper may not expose all whatsmeow methods — add wrapper as needed
-- Proto field names sometimes ALL CAPS: PTT (not Ptt), JPEGThumbnail (not JpegThumbnail)
-- Cobra annotations are static — conditional writes need runtime check in RunE
-- viper.UnmarshalKey requires mapstructure tags for nested config structs
-- Bypassed commands need separate read-only check since they return before main check
-- Enforcement at daemon RPC level means MCP and CLI both inherit constraints automatically
-- For sending edits: use ProtocolMessage.EditedMessage (NOT Message.EditedMessage which is for receiving)
-- For sending revoke: ProtocolMessage{Type: REVOKE}
-- CanonicalUrl does NOT exist in ExtendedTextMessage — use MatchedText instead
-- Import waCommon for MessageKey: go.mau.fi/whatsmeow/proto/waCommon
-
-### Key Files Reference
-
+### Key Files
 | File | Purpose |
 |------|---------|
-| cmd/root.go | PersistentPreRunE, bypass list, global flags, RunContext |
-| cmd/send.go | Send text/image/file, --accept-risk, --dry-run, --no-presence |
-| cmd/context.go | Context command (state dump for LLM) |
-| internal/config/config.go | Viper config, env binds, all config keys |
-| internal/daemon/daemon.go | Daemon lifecycle, RPC handler registration, privacy enforcement |
-| internal/daemon/server.go | JSON-RPC server, handler dispatch |
-| internal/daemon/client.go | RPC client (NewClient, Call method) |
-| internal/safety/ratelimit.go | Rate limiting, CheckAndRecordSend, GetRateStatus |
-| internal/safety/audit.go | Audit log with JID hashing, export/purge/stats |
-| internal/whatsapp/client.go | WaClient wrapper over whatsmeow |
-| internal/whatsapp/presence.go | Presence simulation (online→composing→delay→send→paused→offline) |
-| internal/privacy/constraints.go | ConstraintEngine (exact>prefix>suffix>wildcard>default) |
-| internal/output/formatter.go | Formatter interface, New() factory, FilterFields |
+| cmd/root.go | PersistentPreRunE, bypass list, global flags |
+| cmd/send.go | send text/image/file/reaction/edit/delete/voice |
+| internal/daemon/daemon.go | Daemon lifecycle, 20+ RPC handlers, privacy enforcement |
+| internal/mcp/server.go | MCP server, 22 tools + 7 resources |
+| internal/whatsapp/client.go | WaClient wrapper (SendText, SendReaction, EditMessage, etc.) |
+| internal/config/config.go | All config keys, viper binds |
+| internal/safety/ratelimit.go | Rate limiting with per-recipient tracking |
+| internal/msgstore/store.go | SQLite schema, migrations |
 
 ---
 
 ## File List (Cumulative)
-
 | File | Action | Story | Description |
 |------|--------|-------|-------------|
-| `cmd/mcp.go` | Created | W3-1 | Cobra command for `gowa mcp` — starts MCP server on stdio |
-| `internal/mcp/server.go` | Created | W3-1 | MCP server setup, helpers (callDaemon, jsonResult, errResult) |
-| `internal/mcp/tools_read.go` | Created | W3-1 | 12 read tools registered with mcp-go |
-| `internal/mcp/resources.go` | Created | W3-1 | 7 gowa:// resources |
-| `internal/daemon/daemon.go` | Modified | W3-1 | Added 3 RPCs: check.number, daemon.context, privacy.check |
-| `cmd/root.go` | Modified | W3-1 | Added `gowa mcp` to PersistentPreRunE bypass list |
-| `go.mod` | Modified | W3-1 | Added github.com/mark3labs/mcp-go v0.47.0 |
-| `go.sum` | Modified | W3-1 | Updated checksums for mcp-go + deps |
-| `gowa.tools.json` | Modified | W3-1 | Added MCP section with 12 tools + 7 resources, bumped version to 0.9.0 |
-| `internal/mcp/tools_write.go` | Created | W3-2 | 3 write tools (send_text, send_image, send_file) + read-only check |
-| `internal/mcp/server.go` | Modified | W3-2 | Added registerWriteTools call |
-| `internal/mcp/tools_group.go` | Created | W3-3 | 4 group tools (create, leave, invite-link, join) |
-| `internal/mcp/server.go` | Modified | W3-3 | Added registerGroupTools call |
-
----
-
-## Quality Gates Status
-
-- [x] PRD approved
-- [x] Technical approach validated (4 subagent reviews)
+| `internal/output/jsonl.go` | Created | W4-4 | JSONL (NDJSON) formatter |
+| `internal/output/csv.go` | Created | W4-4 | CSV formatter with header row |
+| `internal/output/tsv.go` | Created | W4-4 | TSV formatter with header row |
+| `internal/output/formatter.go` | Modified | W4-4 | New() factory + AutoDetectWithOutput() + formatValue() |
+| `internal/output/formatter_test.go` | Modified | W4-4 | 12 new tests for JSONL/CSV/TSV/AutoDetectWithOutput |
+| `cmd/root.go` | Modified | W4-4 | --output, --fields flags + RunContext.Fields + parseFieldsFlag() |
+| `gowa.tools.json` | Modified | W4-4 | Added --output and --fields to global_flags |
 
 ---
 
 ## Session Log
 
 ---
-## 2026-04-05 - W3-1: MCP Server Read Tools — 12 tools + 7 resources via stdio transport
+## 2026-04-05 - W4-4: Multi-Format Output — JSONL, CSV, TSV + --fields selection
 
-**Status:** Complete
-
-### What was implemented
-- MCP server via `gowa mcp` command using mark3labs/mcp-go v0.47.0 (stdio transport)
-- 12 read tools: gowa_list_chats, gowa_get_chat_messages, gowa_search_messages, gowa_list_contacts, gowa_get_contact, gowa_list_groups, gowa_get_group_info, gowa_get_device_status, gowa_get_rate_limit_status, gowa_get_context, gowa_check_number, gowa_get_privacy_level
-- 7 gowa:// resources: status, chats, contacts, groups, rate-limits, context, unread
-- 3 new daemon RPCs: check.number (IsOnWhatsApp), daemon.context (aggregated state), privacy.check (per-JID level)
-- MCP command bypasses root PersistentPreRunE and manages its own daemon connection
-- All tools return structured JSON via mcp-go's NewToolResultJSON
-- Privacy constraints inherited automatically via daemon RPC layer
-
-### Learnings
-- **Pattern:** mcp-go v0.47.0 ResourceHandlerFunc takes `mcp.ReadResourceRequest` not `(ctx, uri string)` — docs/examples were outdated
-- **Pattern:** MCP command needs daemon bypass in root.go + its own daemon client setup (similar to context command)
-- **Gotcha:** TextResourceContents must be returned in a `[]mcp.ResourceContents` slice
-
-### Validation
-- [x] build passes (`go build ./...`)
-- [x] vet passes (`go vet ./...`)
-- [x] tests pass (`go test ./...`)
----
-## 2026-04-05 - W3-2: MCP Server Write Tools — Phase A (3 of 6 tools)
-
-**Status:** Complete (Phase A)
+**Status:** ✅ Complete
 
 ### What was implemented
-- 3 write tools: gowa_send_text, gowa_send_image, gowa_send_file
-- Read-only mode check via config.New().ReadOnly() — blocks all writes
-- dry_run parameter on all write tools — validates without sending
-- Phase B (send_reaction, edit_message, delete_message) deferred to W3-4/W3-5
+- JSONL formatter: one JSON object per line (NDJSON), ideal for streaming/piping
+- CSV formatter: standard RFC 4180 CSV with header row via stdlib encoding/csv
+- TSV formatter: tab-separated with header row, same structure as CSV
+- `--output` flag: table|json|quiet|jsonl|csv|tsv (replaces format selection)
+- `--fields` flag: comma-separated field selection stored in RunContext.Fields
+- `AutoDetectWithOutput()`: respects precedence --json > --quiet > --output > TTY
+- `formatValue()` helper for CSV/TSV value rendering
+- Backward-compatible: --json and --quiet remain as aliases
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/output/jsonl.go` | Created | JSONLFormatter with Format/FormatSingle |
+| `internal/output/csv.go` | Created | CSVFormatter with header + data rows |
+| `internal/output/tsv.go` | Created | TSVFormatter (tab-delimited) |
+| `internal/output/formatter.go` | Modified | New() factory, AutoDetectWithOutput(), formatValue() |
+| `internal/output/formatter_test.go` | Modified | 12 new tests |
+| `cmd/root.go` | Modified | --output, --fields flags, RunContext.Fields |
+| `gowa.tools.json` | Modified | New global flags documented |
 
 ### Learnings
-- **Pattern:** Read-only enforcement for MCP is at the tool handler level (checkReadOnly), not cobra annotation
-- **Pattern:** Write tools check read-only FIRST, then validate params, then dry_run check, then call daemon
+- **Pattern:** CSV/TSV share toRows() from table.go — same JSON round-trip for data normalization
+- **Pattern:** FormatSingle for CSV/TSV uses toMapSingle() from quiet.go — good code reuse
 
 ### Validation
 - [x] build passes
 - [x] vet passes
-- [x] tests pass
+- [x] tests pass (35 tests, 12 new)
+- [ ] browser verified (N/A — no UI changes)
 ---
 
 *Last Updated: 2026-04-05*
-
-## COMPLETED: 2026-04-05

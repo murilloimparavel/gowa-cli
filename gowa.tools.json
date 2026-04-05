@@ -8,13 +8,25 @@
       "name": "--json",
       "type": "bool",
       "default": false,
-      "description": "Output in JSON format"
+      "description": "Output in JSON format (alias for --output json)"
     },
     {
       "name": "--quiet",
       "type": "bool",
       "default": false,
-      "description": "Minimal output (bare values)"
+      "description": "Minimal output (alias for --output quiet)"
+    },
+    {
+      "name": "--output",
+      "type": "string",
+      "default": "",
+      "description": "Output format: table, json, quiet, jsonl, csv, tsv. Precedence: --json > --quiet > --output"
+    },
+    {
+      "name": "--fields",
+      "type": "string",
+      "default": "",
+      "description": "Comma-separated list of fields to include in output (e.g. --fields id,name,jid)"
     },
     {
       "name": "--device",

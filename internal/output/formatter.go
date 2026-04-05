@@ -23,11 +23,17 @@ type Column struct {
 }
 
 // New creates a Formatter for the given format string.
-// Supported formats: "json", "quiet", default is "table".
+// Supported formats: "json", "jsonl", "csv", "tsv", "quiet", default is "table".
 func New(format string, w io.Writer) Formatter {
 	switch format {
 	case "json":
 		return &JSONFormatter{w: w}
+	case "jsonl":
+		return &JSONLFormatter{w: w}
+	case "csv":
+		return &CSVFormatter{w: w}
+	case "tsv":
+		return &TSVFormatter{w: w}
 	case "quiet":
 		return &QuietFormatter{w: w}
 	default:
@@ -36,6 +42,7 @@ func New(format string, w io.Writer) Formatter {
 }
 
 // AutoDetect returns the format string based on flag values.
+// Precedence: --json > --quiet > --output > TTY detection > "table".
 // When no flag is explicitly set and stdout is not a TTY (pipe/redirect),
 // defaults to JSON for agent-friendly output.
 func AutoDetect(jsonFlag, quietFlag bool) string {
@@ -44,6 +51,27 @@ func AutoDetect(jsonFlag, quietFlag bool) string {
 	}
 	if quietFlag {
 		return "quiet"
+	}
+	// If stdout is not a TTY (piped or redirected), default to JSON
+	if fi, err := os.Stdout.Stat(); err == nil {
+		if (fi.Mode() & os.ModeCharDevice) == 0 {
+			return "json"
+		}
+	}
+	return "table"
+}
+
+// AutoDetectWithOutput returns the format string with --output flag support.
+// Precedence: --json > --quiet > --output > TTY detection > "table".
+func AutoDetectWithOutput(jsonFlag, quietFlag bool, outputFlag string) string {
+	if jsonFlag {
+		return "json"
+	}
+	if quietFlag {
+		return "quiet"
+	}
+	if outputFlag != "" {
+		return outputFlag
 	}
 	// If stdout is not a TTY (piped or redirected), default to JSON
 	if fi, err := os.Stdout.Stat(); err == nil {
@@ -160,6 +188,14 @@ func getNestedValue(m map[string]interface{}, path string) (interface{}, bool) {
 		}
 	}
 	return current, true
+}
+
+// formatValue converts an interface{} to its string representation for CSV/TSV output.
+func formatValue(v interface{}) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 func filterViaJSON(data interface{}, fieldSet map[string]bool) interface{} {

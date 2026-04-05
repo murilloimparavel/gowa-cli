@@ -126,8 +126,8 @@
         "cmd/root.go",
         "gowa.tools.json"
       ],
-      "passes": false,
-      "notes": "JSONL: json.Marshal each row + newline. CSV/TSV: encoding/csv writer (stdlib, no new dep). --fields parsed in FilterFields() (already exists at formatter.go line 61). Also note FilterColumns() at line 104 for table/CSV/TSV column subsetting. Precedence: --json > --output > config. Add internal/output/formatter_test.go to filesInScope — existing tests need updates for new formats."
+      "passes": true,
+      "notes": "Implemented JSONL/CSV/TSV formatters, --output flag (table|json|quiet|jsonl|csv|tsv), --fields flag for field selection. Precedence: --json > --quiet > --output. AutoDetectWithOutput() added. 12 new tests pass. gowa.tools.json updated. No new deps (stdlib encoding/csv)."
     },
     {
       "id": "W4-5",
