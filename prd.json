@@ -249,8 +249,8 @@
         "internal/whatsapp/media.go",
         "internal/daemon/server.go"
       ],
-      "passes": false,
-      "notes": "CORRECT API: client.DownloadAny(ctx, msg *waE2E.Message) or client.Download(ctx, msg DownloadableMessage) — msg must be a specific media sub-message (e.g., msg.GetImageMessage()), NOT the full Message. CRITICAL: Requires raw waE2E.Message proto stored in msgstore (raw_json column). Shares prereq with W4-6 and W4-7 — first story to execute must add proto serialization to daemon event handler. Add internal/msgstore/messages.go and internal/daemon/daemon.go to filesInScope. Media URLs expire. Batch: iterate msgstore messages with media, download sequentially."
+      "passes": true,
+      "notes": "Implemented media download using DownloadAny(ctx, msg) which accepts full Message proto. Single download via --message-id and batch via --all --output-dir. Media data transferred as base64 over RPC. ExtractMediaInfo and SuggestFileName in media.go. GetMediaMessages in msgstore for batch listing. Privacy constraints enforced on chat access. Supports image, video, audio, document, sticker."
     },
     {
       "id": "W4-10",

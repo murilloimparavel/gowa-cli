@@ -83,6 +83,10 @@
 | `internal/daemon/daemon.go` | Modified | W4-8 | 4 RPC handlers: channel.list, channel.messages, channel.subscribe, channel.unsubscribe |
 | `cmd/channel.go` | Created | W4-8 | channel list|messages|subscribe|unsubscribe subcommands |
 | `internal/daemon/daemon.go` | Modified | W4-7 | detectMsgType + extractMsgText extended for 8 business types |
+| `internal/whatsapp/media.go` | Created | W4-9 | ExtractMediaInfo, DownloadMedia, SuggestFileName |
+| `internal/daemon/daemon.go` | Modified | W4-9 | media.download + media.list RPC handlers |
+| `internal/msgstore/export.go` | Modified | W4-9 | GetMediaMessages |
+| `cmd/media.go` | Created | W4-9 | media download subcommand (single + batch) |
 
 ---
 
@@ -160,6 +164,33 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-9: Media Download
+
+**Status:** ✅ Complete
+
+### What was implemented
+- `internal/whatsapp/media.go`: ExtractMediaInfo, DownloadMedia (via DownloadAny), SuggestFileName, extensionFromMIME
+- Daemon RPC: media.download (single) + media.list (batch listing)
+- CLI: `gowa media download --chat <jid> --message-id <id> --output <path>`
+- Batch: `gowa media download --chat <jid> --all --output-dir <dir>`
+- Media data transferred as base64 over RPC (binary-safe)
+- GetMediaMessages in msgstore filters by media types and loads raw_json
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/media.go` | Created | Media info extraction and download |
+| `internal/daemon/daemon.go` | Modified | media.download + media.list RPC |
+| `internal/msgstore/export.go` | Modified | GetMediaMessages |
+| `cmd/media.go` | Created | media download command |
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-7: WhatsApp Business Message Parsing

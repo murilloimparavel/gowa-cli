@@ -157,6 +157,35 @@ func (s *MsgStore) GetMessageRawJSON(chatJID, messageID string) (string, error) 
 	return rawJSON.String, nil
 }
 
+// GetMediaMessages returns all messages with media types (image, video, audio, document, sticker)
+// for a chat, ordered by timestamp ASC. Includes raw_json for proto retrieval.
+func (s *MsgStore) GetMediaMessages(chatJID string) ([]*Message, error) {
+	rows, err := s.db.Query(`
+		SELECT id, chat_jid, sender_jid, timestamp, type, text, media_type, media_path, is_from_me, is_read, reply_to, is_edited, is_revoked
+		FROM messages
+		WHERE chat_jid = ? AND type IN ('image', 'video', 'audio', 'document', 'sticker')
+		ORDER BY timestamp ASC
+	`, chatJID)
+	if err != nil {
+		return nil, fmt.Errorf("querying media messages: %w", err)
+	}
+	defer rows.Close()
+
+	msgs, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+
+	// Load raw_json for each message (needed for proto deserialization)
+	for _, m := range msgs {
+		var rawJSON sql.NullString
+		_ = s.db.QueryRow(`SELECT raw_json FROM messages WHERE id = ? AND chat_jid = ?`, m.ID, m.ChatJID).Scan(&rawJSON)
+		m.RawJSON = rawJSON.String
+	}
+
+	return msgs, nil
+}
+
 // GetLastMessage returns the most recent message in a chat, or nil if empty.
 func (s *MsgStore) GetLastMessage(chatJID string) (*Message, error) {
 	msgs, err := s.GetMessages(chatJID, 1, MessageFilter{})

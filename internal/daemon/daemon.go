@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -701,6 +702,10 @@ func (d *Daemon) registerEventHandlers() {
 }
 
 // detectMsgType determines the message type from a waE2E.Message.
+func base64Encode(data []byte) string {
+	return base64.StdEncoding.EncodeToString(data)
+}
+
 func detectMsgType(msg *waE2E.Message) string {
 	if msg == nil {
 		return "unknown"
@@ -1832,6 +1837,99 @@ func (d *Daemon) registerHandlers() {
 		defer cancel()
 
 		return d.wa.ForwardMessage(ctx, p.To, &originalMsg)
+	})
+
+	// Media download operations
+	d.server.Register("media.download", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.ChatJID == "" || p.MessageID == "" {
+			return nil, fmt.Errorf("'chat_jid' and 'message_id' are required")
+		}
+		if !d.privacy.AllowRead(p.ChatJID) {
+			return nil, fmt.Errorf("access denied: chat %s is restricted by privacy constraints", p.ChatJID)
+		}
+
+		// Get raw proto from msgstore
+		rawProto, err := d.store.GetMessageRawJSON(p.ChatJID, p.MessageID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to retrieve message: %w", err)
+		}
+
+		var msg waE2E.Message
+		if err := proto.Unmarshal([]byte(rawProto), &msg); err != nil {
+			return nil, fmt.Errorf("failed to deserialize message proto: %w", err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+
+		data, info, err := d.wa.DownloadMedia(ctx, &msg)
+		if err != nil {
+			return nil, fmt.Errorf("download failed: %w", err)
+		}
+
+		fileName := whatsapp.SuggestFileName(info, p.MessageID)
+
+		return map[string]interface{}{
+			"data":      base64Encode(data),
+			"file_name": fileName,
+			"mime_type": info.MimeType,
+			"type":      info.Type,
+			"size":      len(data),
+		}, nil
+	})
+
+	d.server.Register("media.list", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			ChatJID string `json:"chat_jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.ChatJID == "" {
+			return nil, fmt.Errorf("'chat_jid' is required")
+		}
+		if !d.privacy.AllowRead(p.ChatJID) {
+			return nil, fmt.Errorf("access denied: chat %s is restricted by privacy constraints", p.ChatJID)
+		}
+
+		// Get messages with media types
+		msgs, err := d.store.GetMediaMessages(p.ChatJID)
+		if err != nil {
+			return nil, err
+		}
+
+		var mediaList []map[string]interface{}
+		for _, m := range msgs {
+			if m.RawJSON == "" {
+				continue
+			}
+			var msg waE2E.Message
+			if err := proto.Unmarshal([]byte(m.RawJSON), &msg); err != nil {
+				continue
+			}
+			info := whatsapp.ExtractMediaInfo(&msg)
+			if info == nil {
+				continue
+			}
+			fileName := whatsapp.SuggestFileName(info, m.ID)
+			mediaList = append(mediaList, map[string]interface{}{
+				"message_id": m.ID,
+				"type":       info.Type,
+				"mime_type":  info.MimeType,
+				"file_name":  fileName,
+				"file_size":  info.FileSize,
+				"timestamp":  m.Timestamp,
+			})
+		}
+
+		return mediaList, nil
 	})
 
 	// check.number — verify if a phone number is on WhatsApp
