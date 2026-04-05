@@ -8,6 +8,7 @@
     <a href="https://github.com/murilloimparavel/gowa-cli/releases"><img src="https://img.shields.io/github/v/release/murilloimparavel/gowa-cli?style=flat&color=blue" alt="Release"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
     <a href="https://github.com/murilloimparavel/gowa-cli/actions"><img src="https://img.shields.io/github/actions/workflow/status/murilloimparavel/gowa-cli/test.yml?label=tests" alt="Tests"></a>
+    <a href="SKILL.md"><img src="https://img.shields.io/badge/AI_Agent-Ready-blue?style=flat&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJ3aGl0ZSI+PHBhdGggZD0iTTEyIDJDNi40OCAyIDIgNi40OCAyIDEyczQuNDggMTAgMTAgMTAgMTAtNC40OCAxMC0xMFMxNy41MiAyIDEyIDJ6bTAgMThjLTQuNDEgMC04LTMuNTktOC04czMuNTktOCA4LTggOCAzLjU5IDggOC0zLjU5IDgtOCA4eiIvPjwvc3ZnPg==" alt="AI Agent Ready"></a>
   </p>
 </p>
 
@@ -15,6 +16,43 @@
   Send messages, read chats, search contacts, manage groups — all from a single binary.<br>
   No Docker. No servers. No runtime dependencies. Just <code>gowa</code>.
 </p>
+
+---
+
+## For AI Agents
+
+> **Quick start for Claude Code, Codex, Cursor, Gemini, Copilot, Windsurf, and OpenCode.**
+
+**Install + configure your agent in one command:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/murilloimparavel/gowa-cli/main/install-skill.sh | bash
+```
+
+Or install manually:
+
+```bash
+brew install murilloimparavel/tap/gowa   # macOS/Linux
+# or: go install github.com/murilloimparavel/gowa-cli@latest
+```
+
+**Agent quick start:**
+
+```bash
+gowa daemon status --json                                    # check connection
+gowa chat list --json                                        # list chats
+gowa chat search "keyword" --json                            # full-text search
+gowa contact search "Alice" --json                           # find contact
+gowa send text --to 5511999999999 "Hello" --json --accept-risk  # send message
+gowa send text --to 5511999999999 "test" --dry-run --json    # validate only
+```
+
+**Resources:**
+- [`SKILL.md`](SKILL.md) — Full agent skill manifest with all commands and safety constraints
+- [`gowa.tools.json`](gowa.tools.json) — Machine-readable tool schema (31 KB, every command/flag/exit code)
+- [`agent-configs/`](agent-configs/) — Pre-built config files for 7 AI coding agents
+
+**Exit codes:** 0=success, 1=error, 2=bad input, 3=not found, 4=no permission, 5=connection error, 6=rate limited, 7=session expired
 
 ---
 
@@ -71,6 +109,7 @@ gowa contact search "John" --json
 
 ## Table of Contents
 
+- [For AI Agents](#for-ai-agents)
 - [Installation](#installation)
 - [Commands](#commands)
 - [Architecture](#architecture)
