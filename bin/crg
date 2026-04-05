@@ -1,0 +1,9 @@
+#!/bin/bash
+# CRG wrapper for gowa-cli — no settings.json modification
+cd /srv/projetos/mvp-system/projetos/gowa-cli
+PYTHONPATH=/srv/projetos/mvp-system/code-review-graph exec python3 -c "
+import sys
+sys.argv = ['crg'] + sys.argv[1:]
+from code_review_graph.cli import main
+main()
+" "$@"

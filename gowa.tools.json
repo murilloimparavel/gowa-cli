@@ -1,6 +1,6 @@
 {
   "name": "gowa",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "WhatsApp CLI with embedded connection via whatsmeow daemon (no external server required)",
   "module": "github.com/murilloimparavel/gowa-cli",
   "global_flags": [

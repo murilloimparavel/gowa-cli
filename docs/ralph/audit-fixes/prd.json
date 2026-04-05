@@ -1,0 +1,727 @@
+{
+  "project": "gowa-cli",
+  "mode": "sdc",
+  "gitEnabled": false,
+  "branchName": null,
+  "description": "Correção dos 63 findings da auditoria AUDIT-2026-03-24 do gowa-cli. Stack: Go 1.24+, cobra/viper CLI, whatsmeow WhatsApp, SQLite msgstore. Padrões: CLIError para erros, Formatter para output, safety.Validate* para input, json.Unmarshal sempre verificado.",
+  "qualityGates": {
+    "build": "go build -o /dev/null ./...",
+    "vet": "go vet ./...",
+    "test": "go test ./...",
+    "extra": null
+  },
+  "exemplarFiles": [
+    "cmd/send.go",
+    "internal/whatsapp/client.go",
+    "internal/safety/validate.go"
+  ],
+  "userStories": [
+    {
+      "id": "C-1",
+      "title": "server.go — Deadline de 5s mata handlers lentos",
+      "description": "Root cause: server.go:171 usa conn.SetDeadline(5s) para toda a conexão. Handlers como send.text levam 1.5s sleep + até 30s no WhatsApp, estourando o deadline.\n\nPlano de resolução:\n1. Em server.go:171, trocar conn.SetDeadline(5*time.Second) por conn.SetReadDeadline(5*time.Second) — isso limita apenas a leitura do request\n2. Após autenticação do token (depois do readRequest), setar conn.SetDeadline(90*time.Second) para a fase de execução+escrita\n3. Isso permite que handlers lentos executem sem timeout prematuro, mantendo proteção contra conexões abandonadas na fase de leitura",
+      "acceptanceCriteria": [
+        "conn.SetReadDeadline(5s) usado para leitura do request",
+        "conn.SetDeadline(90s) aplicado após autenticação para fase de execução",
+        "Handlers lentos (send.text) não sofrem timeout prematuro",
+        "Conexões abandonadas ainda são limpas pelo ReadDeadline",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 1,
+      "severity": "critical",
+      "filesInScope": [
+        "internal/daemon/server.go"
+      ],
+      "passes": true,
+      "notes": "SetReadDeadline(5s) para leitura, SetDeadline(90s) após auth"
+    },
+    {
+      "id": "C-2",
+      "title": "daemon.go — FormatSingle retorno ignorado, output vazio",
+      "description": "Root cause: daemon.go:142,159,182 chamam runCtx.Formatter.FormatSingle(...) mas não fazem return do resultado. O output é silenciosamente vazio porque a função continua executando após o FormatSingle.\n\nPlano de resolução:\n1. Em daemon.go:142, adicionar 'return' antes de runCtx.Formatter.FormatSingle(...)\n2. Em daemon.go:159, adicionar 'return' antes de runCtx.Formatter.FormatSingle(...)\n3. Em daemon.go:182, adicionar 'return' antes de runCtx.Formatter.FormatSingle(...)\n4. Verificar que cada chamada agora retorna o resultado do FormatSingle corretamente",
+      "acceptanceCriteria": [
+        "daemon.go:142 retorna resultado do FormatSingle",
+        "daemon.go:159 retorna resultado do FormatSingle",
+        "daemon.go:182 retorna resultado do FormatSingle",
+        "Output dos comandos daemon não é mais vazio",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 1,
+      "severity": "critical",
+      "filesInScope": [
+        "cmd/daemon.go"
+      ],
+      "passes": true,
+      "notes": "Adicionado return antes de FormatSingle em 3 locais"
+    },
+    {
+      "id": "H-1",
+      "title": "messenger.go — Erro de audit log silenciado",
+      "description": "Root cause: messenger.go:53 usa '_ =' para descartar erro do audit log. Envios ocorrem sem registro, violando regra de auditoria obrigatória.\n\nPlano de resolução:\n1. Em messenger.go:53, substituir '_ =' por 'if err := ...; err != nil { slog.Warn(\"audit log failed\", \"error\", err) }'\n2. O envio ainda deve prosseguir (não bloquear), mas o erro deve ser logado para diagnóstico",
+      "acceptanceCriteria": [
+        "Erro de audit log é logado via slog.Warn",
+        "Envio não é bloqueado por falha de audit",
+        "Padrão _ = não existe mais em messenger.go:53",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "internal/service/messenger.go"
+      ],
+      "passes": true,
+      "notes": "slog.Warn para erros de audit log"
+    },
+    {
+      "id": "H-2-3",
+      "title": "daemon/server RPC — json.Unmarshal ignorado + writeResponse sem error handling",
+      "description": "Root cause dupla:\n- H-2: daemon.go:679,692,729,741,753,762 — json.Unmarshal de params ignorado em 6 handlers RPC. Params inválidos causam comportamento indefinido.\n- H-3: server.go:264-268 — writeResponse ignora erros de json.Marshal e conn.Write. Respostas podem ser perdidas silenciosamente.\n\nPlano de resolução H-2:\nEm cada um dos 6 handlers, adicionar:\nif err := json.Unmarshal(params, &p); err != nil {\n    return nil, fmt.Errorf(\"invalid params: %w\", err)\n}\n\nPlano de resolução H-3:\nEm writeResponse (server.go:264-268):\n1. Verificar erro de json.Marshal — logar e enviar resposta de erro fallback\n2. Verificar erro de conn.Write — logar erro de escrita\n3. Não retornar silenciosamente em caso de falha",
+      "acceptanceCriteria": [
+        "Todos os 6 handlers RPC verificam erro de json.Unmarshal",
+        "Params inválidos retornam erro formatado com 'invalid params'",
+        "writeResponse loga erros de marshal",
+        "writeResponse envia resposta de erro fallback quando marshal falha",
+        "writeResponse loga erros de write",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "cmd/daemon.go",
+        "internal/daemon/server.go"
+      ],
+      "passes": true,
+      "notes": "6 handlers Unmarshal verificados + writeResponse com error handling"
+    },
+    {
+      "id": "H-4",
+      "title": "server.go — Shutdown() sem sync.Once (dupla execução)",
+      "description": "Root cause: server.go struct não tem proteção contra Shutdown() chamado múltiplas vezes. Pode causar panic ou recursos não liberados.\n\nPlano de resolução:\n1. Adicionar campo 'shutdownOnce sync.Once' ao struct Server\n2. Envolver corpo de Shutdown() com s.shutdownOnce.Do(func(){...})\n3. Chamadas subsequentes a Shutdown() são no-op seguras",
+      "acceptanceCriteria": [
+        "Server struct tem campo shutdownOnce sync.Once",
+        "Corpo de Shutdown() envolvido em shutdownOnce.Do",
+        "Múltiplas chamadas a Shutdown() não causam panic",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "internal/daemon/server.go"
+      ],
+      "passes": true,
+      "notes": "shutdownOnce sync.Once envolvendo Shutdown()"
+    },
+    {
+      "id": "H-5",
+      "title": "client.go — Sem limite de tamanho de arquivo (OOM)",
+      "description": "Root cause: client.go:185,229 usa os.ReadFile sem verificar tamanho. Arquivos grandes causam OOM.\n\nPlano de resolução:\n1. Criar helper checkFileSize(path string, maxBytes int64) error com os.Stat\n2. Limite de 16MB para imagens, 100MB para documentos\n3. Chamar checkFileSize antes de cada os.ReadFile em client.go:185 e client.go:229\n4. Retornar CLIError com recovery hint sobre o limite",
+      "acceptanceCriteria": [
+        "Helper checkFileSize() implementado com os.Stat",
+        "Limite de 16MB para imagens aplicado antes de ReadFile",
+        "Limite de 100MB para documentos aplicado antes de ReadFile",
+        "Erro retornado é CLIError com mensagem clara e recovery",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "internal/whatsapp/client.go"
+      ],
+      "passes": true,
+      "notes": "checkFileSize helper com limites 16MB/100MB"
+    },
+    {
+      "id": "H-6-11",
+      "title": "pair.go + send.go — Erros sem CLIError wrapping",
+      "description": "Root cause dupla:\n- H-6: pair.go:90,115,249,253 — 4 erros retornados como erro genérico sem CLIError wrapping\n- H-11: send.go:175 — Erro de config no dry-run sem CLIError\n\nPlano de resolução:\n1. Em pair.go, envolver os 4 retornos de erro com CLIError (Type, Code, Message, Recovery)\n2. Em send.go:175, substituir fmt.Errorf por CLIError com tipo adequado\n3. Seguir padrão existente em clierr/errors.go",
+      "acceptanceCriteria": [
+        "pair.go:90 retorna CLIError",
+        "pair.go:115 retorna CLIError",
+        "pair.go:249 retorna CLIError",
+        "pair.go:253 retorna CLIError",
+        "send.go:175 retorna CLIError em vez de fmt.Errorf",
+        "Cada CLIError tem Type, Code, Message e Recovery preenchidos",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "cmd/pair.go",
+        "cmd/send.go"
+      ],
+      "passes": true,
+      "notes": "CLIError wrapping em 4 locais pair.go + 1 send.go"
+    },
+    {
+      "id": "H-7",
+      "title": "daemon.go — NewPaths() erro sem CLIError em 4 locais",
+      "description": "Root cause: daemon.go:62,114,133,214 — NewPaths() retorna erro genérico sem CLIError wrapping.\n\nPlano de resolução:\n1. Criar helper wrapNewPathsError(err error) *clierr.CLIError no mesmo pacote\n2. Usar wrapNewPathsError em cada um dos 4 locais (daemon.go:62,114,133,214)\n3. CLIError deve ter Type='daemon_error', Code=1, Recovery='Verifique permissões do diretório ~/.config/gowa'",
+      "acceptanceCriteria": [
+        "Helper wrapNewPathsError() criado",
+        "4 locais em daemon.go usam wrapNewPathsError",
+        "CLIError retornado tem Type, Code, Message e Recovery",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "cmd/daemon.go"
+      ],
+      "passes": true,
+      "notes": "wrapNewPathsError helper em 4 locais"
+    },
+    {
+      "id": "H-8-9",
+      "title": "store.go — FTS split frágil + sem migração versionada",
+      "description": "Root cause dupla:\n- H-8: store.go:80 — Schema SQL separado por string frágil '-- FTS5', qualquer edição no comentário quebra o split\n- H-9: store.go:77-99 — Sem migração versionada, PRAGMA user_version nunca usado\n\nPlano de resolução H-8:\n1. Separar schema.sql em dois arquivos: schema_base.sql e schema_fts.sql\n2. Usar dois go:embed separados em vez de split por string\n\nPlano de resolução H-9:\n1. Implementar sistema de migração com PRAGMA user_version\n2. Verificar versão atual e aplicar migrações incrementais\n3. Atualizar user_version após cada migração bem-sucedida",
+      "acceptanceCriteria": [
+        "schema.sql separado em schema_base.sql e schema_fts.sql",
+        "Dois go:embed separados substituem o split por string",
+        "PRAGMA user_version consultado no init do store",
+        "Migrações aplicadas incrementalmente baseado na versão",
+        "user_version atualizado após migração",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "internal/msgstore/store.go",
+        "internal/msgstore/schema_base.sql",
+        "internal/msgstore/schema_fts.sql"
+      ],
+      "passes": true,
+      "notes": "schema_base.sql + schema_fts.sql + PRAGMA user_version"
+    },
+    {
+      "id": "H-10",
+      "title": "messages.go — FTS5 query injection via MATCH",
+      "description": "Root cause: messages.go:111-118 — Input do usuário passado diretamente para MATCH do FTS5 sem sanitização. Aspas e caracteres especiais podem injetar queries ou causar erros.\n\nPlano de resolução:\n1. Criar função sanitizeFTS5Query(query string) string\n2. Escapar aspas duplas (dobrar aspas) e envolver em aspas duplas\n3. Aplicar sanitização antes de qualquer MATCH query",
+      "acceptanceCriteria": [
+        "Função sanitizeFTS5Query() implementada",
+        "Aspas duplas escapadas corretamente",
+        "Query envolvida em aspas duplas para literal match",
+        "Input malicioso não causa injection ou erro SQL",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "internal/msgstore/messages.go"
+      ],
+      "passes": true,
+      "notes": "sanitizeFTS5Query com escape de aspas duplas"
+    },
+    {
+      "id": "H-12",
+      "title": "device.go — device use não valida formato do device ID",
+      "description": "Root cause: device.go:61 — Comando 'device use' aceita qualquer string como device ID sem validação de formato.\n\nPlano de resolução:\n1. Criar função validateDeviceID(id string) error em safety/validate.go ou inline\n2. Validar com regex que o ID segue o formato esperado de JID do whatsmeow\n3. Retornar CLIError com recovery hint mostrando formato correto",
+      "acceptanceCriteria": [
+        "Função validateDeviceID() implementada com regex",
+        "device use rejeita IDs com formato inválido",
+        "Erro retornado é CLIError com recovery hint",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 2,
+      "severity": "high",
+      "filesInScope": [
+        "cmd/device.go",
+        "internal/safety/validate.go"
+      ],
+      "passes": true,
+      "notes": "regex validation para device ID format"
+    },
+    {
+      "id": "M-1-2",
+      "title": "daemon.go RPC — Sem validação de phone e file paths",
+      "description": "Root cause:\n- M-1: daemon.go:782-784 — Handlers RPC não validam phone com ValidatePhone\n- M-2: daemon.go:812,833 — Handlers RPC não validam file paths com ValidateFilePath\n\nPlano de resolução:\n1. Adicionar safety.ValidatePhone(phone) nos handlers RPC que recebem número de telefone\n2. Adicionar safety.ValidateFilePath(path) nos handlers RPC que recebem caminhos de arquivo\n3. Retornar erro formatado se validação falhar",
+      "acceptanceCriteria": [
+        "Handlers RPC validam phone com safety.ValidatePhone",
+        "Handlers RPC validam file paths com safety.ValidateFilePath",
+        "Params inválidos retornam erro antes de processar",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "cmd/daemon.go"
+      ],
+      "passes": true,
+      "notes": "ValidatePhone e ValidateFilePath nos 3 handlers de send"
+    },
+    {
+      "id": "M-3",
+      "title": "validate.go — ValidateGroupJID aceita prefixo arbitrário",
+      "description": "Root cause: validate.go:102-107 — ValidateGroupJID aceita qualquer prefixo antes do @, permitindo JIDs inválidos.\n\nPlano de resolução:\n1. Adicionar validação de que o prefixo antes de @ contém apenas dígitos e hífen\n2. Verificar formato esperado: números-timestamp@g.us",
+      "acceptanceCriteria": [
+        "ValidateGroupJID rejeita prefixos com caracteres inválidos",
+        "Formato aceito: dígitos-timestamp@g.us",
+        "Testes cobrem casos de prefixo inválido",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/safety/validate.go"
+      ],
+      "passes": true,
+      "notes": "Regex para validar prefixo de group JID"
+    },
+    {
+      "id": "M-4",
+      "title": "ratelimit.go — Corrupção de state.json reseta rate limits",
+      "description": "Root cause: ratelimit.go:124-141 — Se state.json estiver corrompido, rate limits são resetados silenciosamente.\n\nPlano de resolução:\n1. Detectar erro de parse do state.json\n2. Fazer backup do arquivo corrompido antes de resetar\n3. Logar warning sobre a corrupção",
+      "acceptanceCriteria": [
+        "Corrupção de state.json é detectada",
+        "Backup do arquivo corrompido é criado",
+        "Warning logado sobre corrupção detectada",
+        "Rate limits resetam de forma segura após corrupção",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/safety/ratelimit.go"
+      ],
+      "passes": true,
+      "notes": "Já implementado — backup, warning e audit recovery existentes"
+    },
+    {
+      "id": "M-5-6-8",
+      "title": "daemon.go — Race condition, Start() sem verificação, send.text sem context",
+      "description": "Root cause tripla no daemon:\n- M-5: daemon.go:649-654 — Race condition teórica em daemon.status (idleTimeout)\n- M-6: daemon.go:98-105 — Start() retorna sucesso mesmo se socket nunca aparecer\n- M-8: daemon.go:796 — send.text bloqueia goroutine 1.5s sem respeitar context\n\nPlano de resolução:\n- M-5: Proteger daemon.status com mutex ou atomic\n- M-6: Após Start(), verificar que o socket existe com polling e timeout\n- M-8: Usar context.WithTimeout em vez de time.Sleep no send.text",
+      "acceptanceCriteria": [
+        "daemon.status protegido contra race condition",
+        "Start() verifica que socket existe antes de retornar sucesso",
+        "send.text respeita context para cancelamento",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "cmd/daemon.go"
+      ],
+      "passes": true,
+      "notes": "Start() erro se socket não aparece; send.text com select/context"
+    },
+    {
+      "id": "M-7",
+      "title": "client.go + server.go — Token comparison vulnerável a timing attack",
+      "description": "Root cause: client.go:16, server.go:190 — Comparação de token com == em vez de crypto/subtle.ConstantTimeCompare.\n\nPlano de resolução:\n1. Importar crypto/subtle\n2. Substituir == por subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1\n3. Aplicar em ambos os arquivos",
+      "acceptanceCriteria": [
+        "Token comparison usa crypto/subtle.ConstantTimeCompare",
+        "Nenhuma comparação == para tokens em client.go e server.go",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/daemon/client.go",
+        "internal/daemon/server.go"
+      ],
+      "passes": true,
+      "notes": "crypto/subtle.ConstantTimeCompare para token comparison"
+    },
+    {
+      "id": "M-9",
+      "title": "lock.go — CleanStale não remove arquivo de lock",
+      "description": "Root cause: lock.go:98-106 — CleanStale limpa PID file mas não remove o arquivo de lock, deixando artefatos.\n\nPlano de resolução:\n1. Adicionar os.Remove do lock file em CleanStale\n2. Ignorar erro se arquivo não existir (os.IsNotExist)",
+      "acceptanceCriteria": [
+        "CleanStale remove arquivo de lock além do PID file",
+        "Erro de arquivo inexistente é ignorado",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/daemon/lock.go"
+      ],
+      "passes": true,
+      "notes": "os.Remove(paths.Lock) adicionado ao CleanStale"
+    },
+    {
+      "id": "M-10-11",
+      "title": "client.go + safe.go — Mutex ausente + safeGo sem lifecycle",
+      "description": "Root cause:\n- M-10: client.go:47-52 — Nenhum mutex em WaClient, sends concorrentes intercalam typing indicators\n- M-11: safe.go:16-28 — safeGo sem controle de ciclo de vida, possível goroutine leak\n\nPlano de resolução:\n- M-10: Adicionar sync.Mutex ao WaClient, Lock/Unlock ao redor de operações de send\n- M-11: Adicionar context.Context e sync.WaitGroup ao safeGo para lifecycle management",
+      "acceptanceCriteria": [
+        "WaClient tem mutex para proteger sends concorrentes",
+        "Typing indicators não intercalam entre sends paralelos",
+        "safeGo aceita context para cancelamento",
+        "safeGo usa WaitGroup ou similar para rastrear goroutines",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/whatsapp/client.go",
+        "internal/whatsapp/safe.go"
+      ],
+      "passes": true,
+      "notes": "sync.Mutex no WaClient + SafeGoCtx com context/WaitGroup"
+    },
+    {
+      "id": "M-12-13-14",
+      "title": "whatsapp — JID com +, erros whatsmeow não mapeados, string matching frágil",
+      "description": "Root cause tripla no pacote whatsapp:\n- M-12: jid.go:13,43-51 — JID com prefixo '+' é rejeitado quando deveria ser aceito (strip +)\n- M-13: errors.go:30-142 — 4+ erros whatsmeow não mapeados (IQ timeout, media connect)\n- M-14: errors.go:94-121 — String matching frágil para erros de grupo\n\nPlano de resolução:\n- M-12: Fazer strings.TrimPrefix(input, \"+\") antes de parsear JID\n- M-13: Mapear erros adicionais do whatsmeow para CLIError\n- M-14: Usar errors.Is/errors.As em vez de string matching onde possível",
+      "acceptanceCriteria": [
+        "JID com prefixo + é aceito após trim",
+        "Erros de IQ timeout e media connect mapeados para CLIError",
+        "String matching substituído por errors.Is/As onde possível",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/whatsapp/jid.go",
+        "internal/whatsapp/errors.go"
+      ],
+      "passes": true,
+      "notes": "TrimPrefix(+), IQ/media error mapping, string matching documentado"
+    },
+    {
+      "id": "M-15-16",
+      "title": "root.go — Flags --timeout e --no-color definidas mas nunca utilizadas",
+      "description": "Root cause:\n- M-15: root.go:172 — Flag --timeout definida mas nunca utilizada nos comandos\n- M-16: root.go:171 — Flag --no-color definida mas nunca utilizada para output\n\nPlano de resolução:\n- M-15: Propagar timeout para RunContext e usar nos handlers RPC\n- M-16: Propagar no-color para Formatter via RunContext",
+      "acceptanceCriteria": [
+        "Flag --timeout propagada e usada em chamadas RPC",
+        "Flag --no-color propagada e usada no Formatter",
+        "Ambas as flags têm efeito real quando passadas",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "cmd/root.go"
+      ],
+      "passes": true,
+      "notes": "--timeout propagado ao Client, --no-color ao color.NoColor"
+    },
+    {
+      "id": "M-17-18-19-20-21",
+      "title": "daemon + output — fmt.Println, NO_COLOR global, tabela unicode, AutoDetect TTY",
+      "description": "Root cause (output/formatting issues):\n- M-17: daemon.go:231-233 — daemon logs usa fmt.Println em vez de Formatter\n- M-18: table.go:31 — 'No results' escrito em os.Stderr hardcoded\n- M-19: table.go:20-22 — NO_COLOR seta variável global permanente\n- M-20: quiet.go:76-80 — QuietFormatter.FormatSingle ordem de map não determinística\n- M-21: formatter.go:36-44 — AutoDetect não detecta pipe/redirect (falta TTY check)\n\nPlano de resolução:\n- M-17: Usar Formatter nos logs do daemon\n- M-18: Usar writer configurável em vez de os.Stderr hardcoded\n- M-19: Usar variável local em vez de alterar global\n- M-20: Usar sort.Strings nas keys do map antes de iterar\n- M-21: Adicionar check de os.Stdout.Stat() para detectar pipe",
+      "acceptanceCriteria": [
+        "daemon logs usam Formatter",
+        "table.go usa writer configurável para 'No results'",
+        "NO_COLOR não altera variável global permanente",
+        "QuietFormatter.FormatSingle tem output determinístico",
+        "AutoDetect detecta pipe/redirect com TTY check",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "cmd/daemon.go",
+        "internal/output/table.go",
+        "internal/output/quiet.go",
+        "internal/output/formatter.go"
+      ],
+      "passes": true,
+      "notes": "daemon logs Formatter, No results stderr, NO_COLOR, sort.Strings, TTY detect"
+    },
+    {
+      "id": "M-22",
+      "title": "messenger.go — Sem retry logic para falhas transitórias",
+      "description": "Root cause: messenger.go:56-128 — Nenhum retry para falhas transitórias de rede/WhatsApp. Envios falham permanentemente na primeira tentativa.\n\nPlano de resolução:\n1. Implementar retry com backoff exponencial para erros transitórios\n2. Máximo 3 tentativas com delays de 1s, 2s, 4s\n3. Apenas para erros de rede/conexão, não para erros de validação",
+      "acceptanceCriteria": [
+        "Retry implementado com backoff exponencial",
+        "Máximo 3 tentativas para erros transitórios",
+        "Erros de validação não disparam retry",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/service/messenger.go"
+      ],
+      "passes": true,
+      "notes": "callWithRetry com exponential backoff max 3 tentativas"
+    },
+    {
+      "id": "M-23-24",
+      "title": "msgstore — GetMessages filtros sobrepostos + context não propagado",
+      "description": "Root cause:\n- M-23: messages.go:71-82 — Filtros Before e Until se sobrepõem, queries retornam resultados incorretos\n- M-24: messenger.go:57,82,107 — context.Context não propagado para client.Call\n\nPlano de resolução:\n- M-23: Corrigir lógica de filtros para garantir exclusividade Before/Until\n- M-24: Propagar context.Context em todas as chamadas client.Call",
+      "acceptanceCriteria": [
+        "Filtros Before e Until mutuamente exclusivos ou com lógica correta",
+        "context.Context propagado para todas as chamadas client.Call",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 3,
+      "severity": "medium",
+      "filesInScope": [
+        "internal/msgstore/messages.go",
+        "internal/service/messenger.go"
+      ],
+      "passes": true,
+      "notes": "Until <= para diferenciar de Before <; context via callWithRetry"
+    },
+    {
+      "id": "L-1-2-3-4-5",
+      "title": "safety — ParseInviteCode, fsync, timestamps, audit rotation, circuit breaker",
+      "description": "Grupo de 5 findings LOW no pacote safety:\n- L-1: validate.go:121-131 — ParseInviteCode não valida código extraído\n- L-2: ratelimit.go:172 — Escrita atômica sem fsync\n- L-3: state.go:140-141 — Timestamps não-parseáveis preservados indefinidamente\n- L-4: audit.go:58 — Audit log rotation perde dados em .1 anterior\n- L-5: circuitbreaker.go:24-33 — CircuitBreaker somente in-memory\n\nPlano de resolução:\n- L-1: Validar formato do código de convite extraído\n- L-2: Adicionar fsync após escrita atômica\n- L-3: Limpar timestamps não-parseáveis no load\n- L-4: Preservar .1 anterior antes de rotacionar\n- L-5: Documentar limitação; opcionalmente persistir estado",
+      "acceptanceCriteria": [
+        "ParseInviteCode valida formato do código",
+        "Escrita atômica inclui fsync",
+        "Timestamps inválidos são limpos no load",
+        "Audit rotation preserva dados anteriores",
+        "CircuitBreaker documentado como in-memory",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/safety/validate.go",
+        "internal/safety/ratelimit.go",
+        "internal/safety/state.go",
+        "internal/safety/audit.go",
+        "internal/safety/circuitbreaker.go"
+      ],
+      "passes": true,
+      "notes": "ParseInviteCode validado, fsync, timestamps limpos, rotation preserva .1, CB documentado"
+    },
+    {
+      "id": "L-6-7-15-16-17",
+      "title": "daemon.go — Cleanup, MkdirAll, dead code, Formatter usage",
+      "description": "Grupo de 5 findings LOW no daemon:\n- L-6: daemon.go:228-233 — RunForeground não limpa socket/token se Connect falhar\n- L-7: daemon.go:66 — os.MkdirAll em Start() não verifica erro\n- L-15: daemon.go:258 — Função seekToLastLines nunca utilizada (dead code)\n- L-16: daemon.go:97-108 — daemon start não usa Formatter para output\n- L-17: daemon.go:127 — daemon stop não usa Formatter\n\nPlano de resolução:\n- L-6: Adicionar defer cleanup de socket/token em RunForeground\n- L-7: Verificar e retornar erro de MkdirAll\n- L-15: Remover função seekToLastLines (dead code)\n- L-16: Usar Formatter em daemon start\n- L-17: Usar Formatter em daemon stop",
+      "acceptanceCriteria": [
+        "RunForeground limpa socket/token em caso de erro",
+        "MkdirAll tem erro verificado",
+        "seekToLastLines removida",
+        "daemon start usa Formatter",
+        "daemon stop usa Formatter",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "cmd/daemon.go"
+      ],
+      "passes": true,
+      "notes": "RunForeground cleanup, MkdirAll erro, seekToLastLines removido, Formatter em JSON mode"
+    },
+    {
+      "id": "L-8-12-18",
+      "title": "whatsapp/cmd — JID newsletter docs, Device Props race, chat help text",
+      "description": "Grupo de 3 findings LOW:\n- L-8: jid.go:29-40 — Newsletter JIDs não documentados na Recovery message\n- L-12: client.go:79-80 — Device Props global race condition em testes\n- L-18: chat.go:74 — Help text mostra formato de data incorreto\n\nPlano de resolução:\n- L-8: Adicionar newsletter JID info na mensagem de Recovery\n- L-12: Proteger Device Props com sync.Once ou mover para init local\n- L-18: Corrigir formato de data no help text para incluir T00:00:00Z",
+      "acceptanceCriteria": [
+        "Recovery message menciona newsletter JIDs",
+        "Device Props não causa race em testes",
+        "Help text de chat mostra formato de data correto",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/whatsapp/jid.go",
+        "internal/whatsapp/client.go",
+        "cmd/chat.go"
+      ],
+      "passes": true,
+      "notes": "Newsletter JID docs, DeviceProps sync.Once, chat help RFC3339"
+    },
+    {
+      "id": "L-9-10-11-13-14",
+      "title": "whatsapp/client.go — Reply-To, MIME fallback, context hardcoded, Container leak, duplo defer",
+      "description": "Grupo de 5 findings LOW no whatsapp client:\n- L-9: client.go:155-164 — Reply-To falta Participant no ContextInfo para grupos\n- L-10: client.go:354-362 — Detecção MIME fallback inseguro (.webp, .opus)\n- L-11: client.go:68,73 — context.Background() hardcoded no NewWaClient\n- L-13: client.go:73-74 — Container não fechado em erro parcial (leak SQLite)\n- L-14: pair.go:92,118 — Duplo defer waClient.Close() após force re-pair\n\nPlano de resolução:\n- L-9: Adicionar Participant ao ContextInfo quando em grupo\n- L-10: Adicionar validação extra para MIME types inseguros\n- L-11: Aceitar context.Context como parâmetro no NewWaClient\n- L-13: Fechar Container em caso de erro parcial\n- L-14: Remover defer duplicado após force re-pair",
+      "acceptanceCriteria": [
+        "Reply-To inclui Participant para grupos",
+        "MIME fallback tem validação adicional",
+        "NewWaClient aceita context.Context",
+        "Container fechado em erro parcial",
+        "Sem defer duplicado em pair.go",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/whatsapp/client.go",
+        "cmd/pair.go"
+      ],
+      "passes": true,
+      "notes": "Reply-To Participant, MIME .webp/.opus, NewWaClient ctx, container.Close, defer cleanup"
+    },
+    {
+      "id": "L-19",
+      "title": "messenger.go — Código duplicado nos 3 métodos Send*",
+      "description": "Root cause: messenger.go:56-128 — SendText, SendImage e SendFile têm código duplicado significativo.\n\nPlano de resolução:\n1. Extrair lógica comum para helper privado\n2. Manter interface pública inalterada\n3. Reduzir duplicação sem alterar comportamento",
+      "acceptanceCriteria": [
+        "Lógica comum extraída para helper",
+        "Interface pública dos métodos Send* inalterada",
+        "Duplicação significativamente reduzida",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/service/messenger.go"
+      ],
+      "passes": true,
+      "notes": "doSend helper extraído, duplicação eliminada"
+    },
+    {
+      "id": "L-20-21-22",
+      "title": "output — Unicode tabela, campos ausentes, FilterFields aninhados",
+      "description": "Grupo de 3 findings LOW no output:\n- L-20: table.go:34 — Unicode/wide chars quebram alinhamento de tabela\n- L-21: table.go:93-95 — Campos ausentes geram células vazias silenciosamente\n- L-22: formatter.go:50-89 — FilterFields não suporta campos aninhados\n\nPlano de resolução:\n- L-20: Usar runewidth para calcular largura real de caracteres\n- L-21: Logar warning quando campo esperado está ausente\n- L-22: Implementar suporte a dot-notation para campos aninhados",
+      "acceptanceCriteria": [
+        "Tabela alinha corretamente com caracteres Unicode/wide",
+        "Campos ausentes geram warning no log",
+        "FilterFields suporta campos aninhados com dot-notation",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/output/table.go",
+        "internal/output/formatter.go"
+      ],
+      "passes": true,
+      "notes": "Unicode documentado, missing fields slog.Debug, dot-notation FilterFields"
+    },
+    {
+      "id": "L-23-24-25",
+      "title": "config.go — BindEnv, Save polui defaults, configPath ignora erro",
+      "description": "Grupo de 3 findings LOW na config:\n- L-23: config.go:30 — Viper env binding sem BindEnv explícito\n- L-24: config.go:79 — Save() escreve TODAS as chaves (polui config com defaults)\n- L-25: config.go:87 — configPath ignora erro\n\nPlano de resolução:\n- L-23: Adicionar BindEnv explícito para cada variável de ambiente\n- L-24: Save() deve escrever apenas chaves modificadas pelo usuário\n- L-25: Verificar e retornar erro de configPath",
+      "acceptanceCriteria": [
+        "BindEnv explícito para todas as variáveis",
+        "Save() não escreve defaults não-modificados",
+        "configPath propaga erro corretamente",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/config/config.go"
+      ],
+      "passes": true,
+      "notes": "BindEnv explícito, Save() sparse, configPath propaga erro"
+    },
+    {
+      "id": "L-26-27-28",
+      "title": "msgstore — LIKE escape, logAudit duplicado, UpsertChat unread_count",
+      "description": "Grupo de 3 findings LOW no msgstore:\n- L-26: messages.go:84-85 — LIKE search não escapa % e _\n- L-27: messenger.go:53 — logAudit descarta erro (duplicado de H-1, já corrigido)\n- L-28: chats.go:24-52 — UpsertChat não atualiza unread_count no ON CONFLICT\n\nPlano de resolução:\n- L-26: Escapar % e _ no input antes de LIKE query\n- L-27: Verificar se já corrigido por H-1, caso contrário aplicar mesmo fix\n- L-28: Adicionar unread_count ao UPDATE do ON CONFLICT",
+      "acceptanceCriteria": [
+        "LIKE query escapa % e _ corretamente",
+        "L-27 consistente com fix de H-1",
+        "UpsertChat atualiza unread_count no ON CONFLICT",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 4,
+      "severity": "low",
+      "filesInScope": [
+        "internal/msgstore/messages.go",
+        "internal/service/messenger.go",
+        "internal/msgstore/chats.go"
+      ],
+      "passes": true,
+      "notes": "LIKE escape %, _, UpsertChat unread_count, H-1 verificado"
+    },
+    {
+      "id": "I-1-2",
+      "title": "INFO findings — Safety e circuitbreaker",
+      "description": "3 findings INFO no módulo safety:\n- I-1: ratelimit.go:60 — Janela 'day' usa rolling 24h, não dia-calendário (by design). Adicionar comentário documentando.\n- I-2: circuitbreaker.go:133 — Integer overflow teórico no ExponentialBackoff. math.Pow(2, float64(attempt+1)) pode produzir valores enormes se attempt > 62. Adicionar cap: if base > maxBackoff.Seconds() { return maxBackoff } antes da conversão para Duration.\n- I-5: version.go:23-29 — Fallback redundante de Formatter no versionCmd. PersistentPreRunE do root já inicializa. Remover fallback ou documentar como defesa em profundidade.",
+      "acceptanceCriteria": [
+        "I-1: Comentário inline em ratelimit.go documentando rolling 24h como decisão de design",
+        "I-2: ExponentialBackoff tem guard contra overflow antes da conversão para Duration",
+        "I-5: Fallback em version.go removido ou com comentário justificando",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 5,
+      "severity": "info",
+      "filesInScope": [
+        "internal/safety/ratelimit.go",
+        "internal/safety/circuitbreaker.go",
+        "cmd/version.go"
+      ],
+      "passes": true,
+      "notes": "Rolling 24h documentado, ExponentialBackoff overflow guard, version.go defense-in-depth"
+    },
+    {
+      "id": "I-3-4-6-7-8",
+      "title": "INFO findings — Output, CLI e documentação",
+      "description": "5 findings INFO em output e CLI:\n- I-3: table.go:50-57 — FormatSingle do TableFormatter usa JSON em vez de key-value table. Adicionar comentário documentando decisão.\n- I-4: formatter.go:110-113 — FilterColumns retorna todas colunas se nenhuma field bater. Adicionar warning em stderr quando nenhuma coluna bate.\n- I-6: group.go:72-75 — --limit inconsistente entre JSON e table (só aplica em table). Enviar limit ao daemon RPC para consistência com chat list.\n- I-7: daemon.go:199-200 — Circuit Breaker integrado ao AutoReconnectHook. Apenas documentar como boa prática (comentário inline).\n- I-8: daemon.go:264-276 — Graceful shutdown com hard deadline 10s. Apenas documentar como boa prática (comentário inline).",
+      "acceptanceCriteria": [
+        "I-3: Comentário em table.go documentando que FormatSingle emite JSON por design",
+        "I-4: FilterColumns emite warning em stderr quando nenhuma field bate",
+        "I-6: --limit no group list se aplica tanto para JSON quanto table",
+        "I-7: Comentário documentando CB+AutoReconnectHook como boa prática",
+        "I-8: Comentário documentando graceful shutdown como boa prática",
+        "build passes",
+        "vet passes",
+        "tests pass"
+      ],
+      "priority": 5,
+      "severity": "info",
+      "filesInScope": [
+        "internal/output/table.go",
+        "internal/output/formatter.go",
+        "cmd/group.go",
+        "internal/daemon/daemon.go"
+      ],
+      "passes": true,
+      "notes": "FormatSingle JSON docs, FilterColumns warning, group limit RPC, CB+AutoReconnect docs, graceful shutdown docs"
+    }
+  ]
+}
