@@ -29,6 +29,7 @@ func New() (*Config, error) {
 	v.SetDefault("risk_accepted", false)
 	v.SetDefault("timeout", "30s")
 	v.SetDefault("read_only", false)
+	v.SetDefault("safety.auto_presence", true)
 	v.SetDefault("privacy.default", "full")
 	v.SetDefault("privacy.constraints", []privacy.Constraint{})
 
@@ -72,6 +73,7 @@ func (c *Config) OutputFormat() string { return c.v.GetString("output") }
 func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }
 func (c *Config) Timeout() string      { return c.v.GetString("timeout") }
 func (c *Config) ReadOnly() bool       { return c.v.GetBool("read_only") }
+func (c *Config) AutoPresence() bool   { return c.v.GetBool("safety.auto_presence") }
 
 // PrivacyDefault returns the default privacy level.
 func (c *Config) PrivacyDefault() string { return c.v.GetString("privacy.default") }

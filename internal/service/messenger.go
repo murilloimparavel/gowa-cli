@@ -24,13 +24,15 @@ type Messenger interface {
 	SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error)
 	SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error)
 	SendFile(ctx context.Context, to, filePath string) (*SendResult, error)
+	SetNoPresence(noPresence bool)
 	Close() error
 }
 
 // DaemonMessenger sends messages via the daemon Unix socket.
 type DaemonMessenger struct {
-	client    *daemon.Client
-	auditPath string
+	client     *daemon.Client
+	auditPath  string
+	noPresence bool
 }
 
 // NewDaemonMessenger creates a messenger that routes through the daemon.
@@ -96,7 +98,7 @@ func (m *DaemonMessenger) callWithRetry(ctx context.Context, method string, para
 // doSend is the common send logic shared by SendText, SendImage, and SendFile.
 // It calls the daemon RPC method with retry, logs audit entries, parses the result,
 // and wraps transport errors into CLIError.
-func (m *DaemonMessenger) doSend(ctx context.Context, operation, rpcMethod, to string, params map[string]string) (*SendResult, error) {
+func (m *DaemonMessenger) doSend(ctx context.Context, operation, rpcMethod, to string, params map[string]interface{}) (*SendResult, error) {
 	resp, err := m.callWithRetry(ctx, rpcMethod, params)
 	if err != nil {
 		m.logAudit(operation, to, "error", err)
@@ -117,26 +119,33 @@ func (m *DaemonMessenger) doSend(ctx context.Context, operation, rpcMethod, to s
 	return result, nil
 }
 
+func (m *DaemonMessenger) SetNoPresence(noPresence bool) {
+	m.noPresence = noPresence
+}
+
 func (m *DaemonMessenger) SendText(ctx context.Context, to, message, replyTo string) (*SendResult, error) {
-	return m.doSend(ctx, "send_text", "send.text", to, map[string]string{
-		"to":       to,
-		"message":  message,
-		"reply_to": replyTo,
+	return m.doSend(ctx, "send_text", "send.text", to, map[string]interface{}{
+		"to":          to,
+		"message":     message,
+		"reply_to":    replyTo,
+		"no_presence": m.noPresence,
 	})
 }
 
 func (m *DaemonMessenger) SendImage(ctx context.Context, to, filePath, caption string) (*SendResult, error) {
-	return m.doSend(ctx, "send_image", "send.image", to, map[string]string{
-		"to":      to,
-		"file":    filePath,
-		"caption": caption,
+	return m.doSend(ctx, "send_image", "send.image", to, map[string]interface{}{
+		"to":          to,
+		"file":        filePath,
+		"caption":     caption,
+		"no_presence": m.noPresence,
 	})
 }
 
 func (m *DaemonMessenger) SendFile(ctx context.Context, to, filePath string) (*SendResult, error) {
-	return m.doSend(ctx, "send_file", "send.file", to, map[string]string{
-		"to":   to,
-		"file": filePath,
+	return m.doSend(ctx, "send_file", "send.file", to, map[string]interface{}{
+		"to":          to,
+		"file":        filePath,
+		"no_presence": m.noPresence,
 	})
 }
 

@@ -85,6 +85,13 @@
 | `cmd/privacy.go` | Created | W2-2 | privacy list/set/check commands |
 | `cmd/root.go` | Modified | W2-2 | Added gowa privacy to bypass list |
 | `internal/daemon/daemon.go` | Modified | W2-2 | Privacy enforcement: send pre-check, list/search post-filtering |
+| `internal/whatsapp/presence.go` | Created | W2-3 | SimulatePresence + FinishPresence with human-like delays |
+| `internal/whatsapp/client.go` | Modified | W2-3 | Added SetPresence wrapper method |
+| `internal/config/config.go` | Modified | W2-3 | Added safety.auto_presence config key + AutoPresence() |
+| `cmd/send.go` | Modified | W2-3 | Added --no-presence flag, SetNoPresence wiring |
+| `cmd/context.go` | Modified | W2-3 | Added auto_presence to config section |
+| `internal/service/messenger.go` | Modified | W2-3 | Added SetNoPresence, no_presence param in RPC calls |
+| `internal/daemon/daemon.go` | Modified | W2-3 | Replaced basic typing with SimulatePresence/FinishPresence |
 
 **Legend:** Created | Modified | Deleted
 
@@ -179,6 +186,42 @@
 - [x] `go build ./...` passes
 - [x] `go vet ./...` passes
 - [x] `go test ./...` passes (including 6 new privacy tests)
+
+---
+
+---
+## 2026-04-05 - W2-3: Auto-Presence Simulation — human-like typing indicators
+
+**Status:** ✅ Complete
+
+### What was implemented
+- SimulatePresence/FinishPresence in internal/whatsapp/presence.go (online→composing→delay→send→paused→delay→offline)
+- SetPresence wrapper on WaClient for global presence control
+- Config `safety.auto_presence: true` (default), shown in `gowa context`
+- `--no-presence` flag on sendCmd.PersistentFlags, passed to daemon via `no_presence` RPC param
+- Replaced basic 1.5s typing indicator in daemon with full presence simulation in all 3 send handlers
+- Typing delay formula: max(2s, min(len(msg)/50, 15s))
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/whatsapp/presence.go` | Created | SimulatePresence, FinishPresence, typingDelay |
+| `internal/whatsapp/client.go` | Modified | SetPresence wrapper |
+| `internal/config/config.go` | Modified | safety.auto_presence config + accessor |
+| `cmd/send.go` | Modified | --no-presence flag |
+| `cmd/context.go` | Modified | auto_presence in config section |
+| `internal/service/messenger.go` | Modified | SetNoPresence + no_presence in RPC params |
+| `internal/daemon/daemon.go` | Modified | Full presence simulation in send handlers |
+
+### Learnings
+- **Pattern:** Presence state managed as 2-phase (Simulate before, Finish after) to keep send in caller control
+- **Pattern:** Pass CLI-side flags to daemon via RPC params (no_presence) rather than env or config reload
+- **Gotcha:** Increased send.text timeout from 30s to 60s to accommodate max 15s typing delay
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes
 
 ---
 

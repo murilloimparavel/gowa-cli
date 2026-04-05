@@ -192,6 +192,12 @@ preview without actually sending. Supports batch sending with --to-file.`,
 				return err
 			}
 		}
+
+		// Pass --no-presence flag to messenger
+		if noPresence, _ := cmd.Flags().GetBool("no-presence"); noPresence && runCtx.Messenger != nil {
+			runCtx.Messenger.SetNoPresence(true)
+		}
+
 		return checkAcceptRisk(cmd)
 	},
 }
@@ -583,6 +589,7 @@ func init() {
 	// Dry-run flag on send parent (available to all subcommands)
 	sendCmd.PersistentFlags().Bool("dry-run", false, "Validate inputs and preview the request without sending")
 	sendCmd.PersistentFlags().Bool("accept-risk", false, "Acknowledge WhatsApp ban risk")
+	sendCmd.PersistentFlags().Bool("no-presence", false, "Disable presence simulation for this send")
 
 	sendTextCmd.Flags().String("to", "", "Recipient phone number or JID")
 	sendTextCmd.Flags().String("to-file", "", "File with one phone number per line for batch sending")

@@ -104,8 +104,8 @@
         "cmd/send.go",
         "cmd/context.go"
       ],
-      "passes": false,
-      "notes": "whatsmeow API (2-param signatures): client.SendPresence(ctx, types.PresenceAvailable), client.SendChatPresence(ctx, jid, types.ChatPresenceComposing, \"\"), client.SendPresence(ctx, types.PresenceUnavailable). WaClient wrapper does NOT expose SendPresence — must add new SetPresence(ctx, types.Presence) wrapper method. Existing daemon.go lines 820-826 already have basic typing indicator (composing → 1.5s → paused) — new presence.go should REPLACE this code. --no-presence flag goes on sendCmd.PersistentFlags() so it applies to text/image/file. Post-send sequence includes random 1-3s delay before offline."
+      "passes": true,
+      "notes": "whatsmeow API (2-param signatures): client.SendPresence(ctx, types.PresenceAvailable), client.SendChatPresence(ctx, jid, types.ChatPresenceComposing, \"\"), client.SendPresence(ctx, types.PresenceUnavailable). Added SetPresence wrapper to WaClient. Replaced basic typing with SimulatePresence/FinishPresence in all send handlers. --no-presence on sendCmd.PersistentFlags, passed via RPC no_presence param. Config safety.auto_presence, shown in gowa context."
     },
     {
       "id": "W2-4",

@@ -131,6 +131,7 @@ func buildConfigSection() map[string]interface{} {
 	section["timeout"] = cfg.Timeout()
 	section["risk_accepted"] = cfg.RiskAccepted()
 	section["read_only"] = cfg.ReadOnly()
+	section["auto_presence"] = cfg.AutoPresence()
 
 	if id := cfg.DeviceID(); id != "" {
 		section["device_id"] = id

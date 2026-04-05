@@ -44,8 +44,9 @@ type Daemon struct {
 	wa         *whatsapp.WaClient
 	store      *msgstore.MsgStore
 	cb         *safety.CircuitBreaker
-	privacy    *privacy.ConstraintEngine
-	started    time.Time
+	privacy      *privacy.ConstraintEngine
+	autoPresence bool
+	started      time.Time
 	connStatus atomic.Value // stores string: connected, reconnecting, banned, logged_out, keepalive_failing
 	cancelFunc context.CancelFunc
 }
@@ -204,11 +205,13 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	// Circuit breaker: 5 failures in 30min window → 30min cooldown
 	cb := safety.NewCircuitBreaker(5, 30*time.Minute, 30*time.Minute)
 
-	// Load privacy constraints from config
+	// Load config for privacy and presence
 	var privacyEngine *privacy.ConstraintEngine
+	autoPresence := true
 	cfg, cfgErr := config.New()
 	if cfgErr == nil {
 		privacyEngine = cfg.PrivacyEngine()
+		autoPresence = cfg.AutoPresence()
 	} else {
 		privacyEngine = privacy.NewConstraintEngine("full", nil)
 	}
@@ -219,9 +222,10 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 		server:     server,
 		wa:         wa,
 		store:      store,
-		cb:         cb,
-		privacy:    privacyEngine,
-		started:    time.Now(),
+		cb:           cb,
+		privacy:      privacyEngine,
+		autoPresence: autoPresence,
+		started:      time.Now(),
 		cancelFunc: cancel,
 	}
 	d.connStatus.Store(ConnStatusReconnecting)
@@ -856,9 +860,10 @@ func (d *Daemon) registerHandlers() {
 	// Send operations (via WhatsApp) — rate limited at daemon level
 	d.server.Register("send.text", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
-			To      string `json:"to"`
-			Message string `json:"message"`
-			ReplyTo string `json:"reply_to"`
+			To         string `json:"to"`
+			Message    string `json:"message"`
+			ReplyTo    string `json:"reply_to"`
+			NoPresence bool   `json:"no_presence"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
@@ -880,27 +885,32 @@ func (d *Daemon) registerHandlers() {
 			return nil, err
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
-		// Typing indicator before text messages (anti-ban measure)
-		if err := d.wa.SendChatPresence(ctx, p.To, true); err == nil {
-			select {
-			case <-time.After(1500 * time.Millisecond):
-			case <-ctx.Done():
-				return nil, ctx.Err()
+		// Presence simulation (anti-ban measure)
+		if d.autoPresence && !p.NoPresence {
+			if err := whatsapp.SimulatePresence(ctx, d.wa, p.To, len(p.Message)); err != nil {
+				slog.Warn("presence simulation failed", "error", err)
 			}
-			d.wa.SendChatPresence(ctx, p.To, false)
 		}
 
-		return d.wa.SendText(ctx, p.To, p.Message, p.ReplyTo)
+		result, err := d.wa.SendText(ctx, p.To, p.Message, p.ReplyTo)
+
+		// Finish presence after send
+		if d.autoPresence && !p.NoPresence {
+			whatsapp.FinishPresence(ctx, d.wa, p.To)
+		}
+
+		return result, err
 	})
 
 	d.server.Register("send.image", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
-			To      string `json:"to"`
-			File    string `json:"file"`
-			Caption string `json:"caption"`
+			To         string `json:"to"`
+			File       string `json:"file"`
+			Caption    string `json:"caption"`
+			NoPresence bool   `json:"no_presence"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
@@ -926,13 +936,28 @@ func (d *Daemon) registerHandlers() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		return d.wa.SendImage(ctx, p.To, p.File, p.Caption)
+
+		// Presence simulation
+		if d.autoPresence && !p.NoPresence {
+			if err := whatsapp.SimulatePresence(ctx, d.wa, p.To, 50); err != nil {
+				slog.Warn("presence simulation failed", "error", err)
+			}
+		}
+
+		result, err := d.wa.SendImage(ctx, p.To, p.File, p.Caption)
+
+		if d.autoPresence && !p.NoPresence {
+			whatsapp.FinishPresence(ctx, d.wa, p.To)
+		}
+
+		return result, err
 	})
 
 	d.server.Register("send.file", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
-			To   string `json:"to"`
-			File string `json:"file"`
+			To         string `json:"to"`
+			File       string `json:"file"`
+			NoPresence bool   `json:"no_presence"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
@@ -958,7 +983,21 @@ func (d *Daemon) registerHandlers() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		return d.wa.SendFile(ctx, p.To, p.File)
+
+		// Presence simulation
+		if d.autoPresence && !p.NoPresence {
+			if err := whatsapp.SimulatePresence(ctx, d.wa, p.To, 50); err != nil {
+				slog.Warn("presence simulation failed", "error", err)
+			}
+		}
+
+		result, err := d.wa.SendFile(ctx, p.To, p.File)
+
+		if d.autoPresence && !p.NoPresence {
+			whatsapp.FinishPresence(ctx, d.wa, p.To)
+		}
+
+		return result, err
 	})
 
 	// Safety: rate limit status query

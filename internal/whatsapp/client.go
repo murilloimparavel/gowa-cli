@@ -346,6 +346,11 @@ func (w *WaClient) PairPhone(ctx context.Context, phone string) (string, error) 
 	return code, nil
 }
 
+// SetPresence sets the global presence (available/unavailable).
+func (w *WaClient) SetPresence(ctx context.Context, presence types.Presence) error {
+	return w.client.SendPresence(ctx, presence)
+}
+
 // SendChatPresence sends a typing indicator (composing/paused) to a chat.
 func (w *WaClient) SendChatPresence(ctx context.Context, chatJID string, composing bool) error {
 	jid, err := parseJID(chatJID)
