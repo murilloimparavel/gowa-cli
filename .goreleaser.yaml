@@ -12,7 +12,7 @@ before:
 
 builds:
   - id: gowa
-    main: .
+    main: ./cmd/gowa
     binary: gowa
     env:
       - CGO_ENABLED=0

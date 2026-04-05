@@ -40,3 +40,6 @@ __debug_bin*
 # ~/.config/gowa/state.json
 # ~/.config/gowa/audit.log
 docs/session-handoffs/
+/bin/
+/dist/
+gowa

@@ -26,7 +26,7 @@
 **Install + configure your agent in one command:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/murilloimparavel/gowa-cli/main/install-skill.sh | bash
+curl -fsSL https://raw.githubusercontent.com/murilloimparavel/gowa-cli/main/scripts/install-skill.sh | bash
 ```
 
 Or install manually:
