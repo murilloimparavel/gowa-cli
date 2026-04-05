@@ -82,6 +82,7 @@
 | `internal/whatsapp/newsletter.go` | Created | W4-8 | GetSubscribedChannels, GetChannelMessages, SubscribeChannel, UnsubscribeChannel |
 | `internal/daemon/daemon.go` | Modified | W4-8 | 4 RPC handlers: channel.list, channel.messages, channel.subscribe, channel.unsubscribe |
 | `cmd/channel.go` | Created | W4-8 | channel list|messages|subscribe|unsubscribe subcommands |
+| `internal/daemon/daemon.go` | Modified | W4-7 | detectMsgType + extractMsgText extended for 8 business types |
 
 ---
 
@@ -159,6 +160,33 @@
 - [x] tests pass
 - [ ] browser verified (N/A — CLI-only, no UI changes)
 ---
+
+---
+## 2026-04-05 - W4-7: WhatsApp Business Message Parsing
+
+**Status:** ✅ Complete
+
+### What was implemented
+- Extended detectMsgType() with 8 business types: list, list_response, template, template_reply, product, order, buttons, buttons_response
+- Extended extractMsgText() to extract text from each business type (title, description, content text, selected display text)
+- Business text stored in messages.text → auto-indexed in FTS5 via existing schema
+- Full business structure available in raw_json column (proto serialization from W4-6)
+- Type indicator visible in `gowa chat messages` TYPE column
+
+### Files Changed
+| File | Action | Description |
+|------|--------|-------------|
+| `internal/daemon/daemon.go` | Modified | detectMsgType + extractMsgText for business types |
+
+### Learnings
+- **Pattern:** TemplateMessage has nested HydratedFourRowTemplate with content/title/footer text getters
+- **Pattern:** ProductMessage uses nested ProductSnapshot for title access
+
+### Validation
+- [x] build passes
+- [x] vet passes
+- [x] tests pass
+- [ ] browser verified (N/A — CLI-only)
 
 ---
 ## 2026-04-05 - W4-8: WhatsApp Channels/Newsletter Support

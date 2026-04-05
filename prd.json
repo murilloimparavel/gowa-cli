@@ -198,8 +198,8 @@
         "internal/daemon/daemon.go",
         "internal/output/table.go"
       ],
-      "passes": false,
-      "notes": "waE2E types (all confirmed in pinned version): ListMessage, ListResponseMessage, TemplateMessage, TemplateButtonReplyMessage, ProductMessage, OrderMessage. Extend detectMsgType() and extractMsgText() helper functions in daemon.go for business types. Add internal/output/formatter.go to filesInScope. Shares raw_json prereq with W4-6 and W4-9 — daemon event handler must serialize proto to raw_json column."
+      "passes": true,
+      "notes": "Extended detectMsgType() for 8 business types: list, list_response, template, template_reply, product, order, buttons, buttons_response. Extended extractMsgText() to extract human-readable text from each business type. Business text auto-indexed in FTS5 via existing text column. Full business structure available in raw_json (proto serialization from W4-6). No separate business.go needed — detection logic belongs in daemon.go with other message processing."
     },
     {
       "id": "W4-8",

@@ -722,6 +722,23 @@ func detectMsgType(msg *waE2E.Message) string {
 		return "contact"
 	case msg.GetLocationMessage() != nil:
 		return "location"
+	// Business message types
+	case msg.GetListMessage() != nil:
+		return "list"
+	case msg.GetListResponseMessage() != nil:
+		return "list_response"
+	case msg.GetTemplateMessage() != nil:
+		return "template"
+	case msg.GetTemplateButtonReplyMessage() != nil:
+		return "template_reply"
+	case msg.GetProductMessage() != nil:
+		return "product"
+	case msg.GetOrderMessage() != nil:
+		return "order"
+	case msg.GetButtonsMessage() != nil:
+		return "buttons"
+	case msg.GetButtonsResponseMessage() != nil:
+		return "buttons_response"
 	default:
 		return "unknown"
 	}
@@ -749,6 +766,38 @@ func extractMsgText(msg *waE2E.Message) string {
 			return doc.GetTitle()
 		}
 		return doc.GetFileName()
+	}
+	// Business message types
+	if list := msg.GetListMessage(); list != nil {
+		if list.GetTitle() != "" {
+			return list.GetTitle()
+		}
+		return list.GetDescription()
+	}
+	if listResp := msg.GetListResponseMessage(); listResp != nil {
+		return listResp.GetTitle()
+	}
+	if tmpl := msg.GetTemplateMessage(); tmpl != nil {
+		if hydratedTmpl := tmpl.GetHydratedTemplate(); hydratedTmpl != nil {
+			return hydratedTmpl.GetHydratedContentText()
+		}
+	}
+	if tmplReply := msg.GetTemplateButtonReplyMessage(); tmplReply != nil {
+		return tmplReply.GetSelectedDisplayText()
+	}
+	if product := msg.GetProductMessage(); product != nil {
+		if pm := product.GetProduct(); pm != nil {
+			return pm.GetTitle()
+		}
+	}
+	if order := msg.GetOrderMessage(); order != nil {
+		return order.GetMessage()
+	}
+	if btns := msg.GetButtonsMessage(); btns != nil {
+		return btns.GetContentText()
+	}
+	if btnsResp := msg.GetButtonsResponseMessage(); btnsResp != nil {
+		return btnsResp.GetSelectedDisplayText()
 	}
 	return ""
 }
