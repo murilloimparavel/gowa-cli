@@ -205,13 +205,31 @@ func RunForeground(paths *Paths, idleTimeout time.Duration) error {
 	// Circuit breaker: 5 failures in 30min window → 30min cooldown
 	cb := safety.NewCircuitBreaker(5, 30*time.Minute, 30*time.Minute)
 
-	// Load config for privacy and presence
+	// Load config for privacy, presence, and audit
 	var privacyEngine *privacy.ConstraintEngine
 	autoPresence := true
 	cfg, cfgErr := config.New()
 	if cfgErr == nil {
 		privacyEngine = cfg.PrivacyEngine()
 		autoPresence = cfg.AutoPresence()
+
+		// Initialize audit hashing
+		if cfg.AuditHashRecipients() {
+			salt, saltErr := safety.LoadOrCreateSalt(safety.DefaultSaltPath())
+			if saltErr == nil {
+				safety.InitAuditHashing(salt)
+			} else {
+				slog.Warn("failed to load audit salt, hashing disabled", "error", saltErr)
+			}
+		}
+
+		// Enforce audit retention
+		auditPath := safety.DefaultAuditPath()
+		if removed, err := safety.EnforceRetention(auditPath, cfg.AuditRetentionDays()); err != nil {
+			slog.Warn("audit retention enforcement failed", "error", err)
+		} else if removed > 0 {
+			slog.Info("audit retention enforced", "removed", removed, "retention_days", cfg.AuditRetentionDays())
+		}
 	} else {
 		privacyEngine = privacy.NewConstraintEngine("full", nil)
 	}

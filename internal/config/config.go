@@ -30,6 +30,8 @@ func New() (*Config, error) {
 	v.SetDefault("timeout", "30s")
 	v.SetDefault("read_only", false)
 	v.SetDefault("safety.auto_presence", true)
+	v.SetDefault("audit.hash_recipients", true)
+	v.SetDefault("audit.retention_days", 90)
 	v.SetDefault("privacy.default", "full")
 	v.SetDefault("privacy.constraints", []privacy.Constraint{})
 
@@ -73,7 +75,9 @@ func (c *Config) OutputFormat() string { return c.v.GetString("output") }
 func (c *Config) RiskAccepted() bool   { return c.v.GetBool("risk_accepted") }
 func (c *Config) Timeout() string      { return c.v.GetString("timeout") }
 func (c *Config) ReadOnly() bool       { return c.v.GetBool("read_only") }
-func (c *Config) AutoPresence() bool   { return c.v.GetBool("safety.auto_presence") }
+func (c *Config) AutoPresence() bool     { return c.v.GetBool("safety.auto_presence") }
+func (c *Config) AuditHashRecipients() bool { return c.v.GetBool("audit.hash_recipients") }
+func (c *Config) AuditRetentionDays() int   { return c.v.GetInt("audit.retention_days") }
 
 // PrivacyDefault returns the default privacy level.
 func (c *Config) PrivacyDefault() string { return c.v.GetString("privacy.default") }

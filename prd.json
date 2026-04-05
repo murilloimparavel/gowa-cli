@@ -159,8 +159,8 @@
         "internal/config/config.go",
         "internal/daemon/daemon.go"
       ],
-      "passes": false,
-      "notes": "Salt: 32 random bytes hex-encoded, created on first audit write. Purge is destructive, requires --confirm. Export reads audit.log line by line (streaming). Retention enforced in daemon RunForeground() (NOT Start() — Start() just spawns the process). Existing callers of LogSendOperation pass plaintext recipients (messenger.go, ratelimit.go corruption recovery) — hash at the LogSendOperation level. Existing size-based rotation (1MB) at audit.go line 56 coexists with new date-based retention purge."
+      "passes": true,
+      "notes": "Salt: 32 random bytes hex-encoded via LoadOrCreateSalt. Hashing via InitAuditHashing at daemon startup. Retention enforced in RunForeground. Export/purge/stats commands bypass daemon. Purge requires --confirm. Size-based rotation coexists with date-based retention."
     },
     {
       "id": "W2-6",

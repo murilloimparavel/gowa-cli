@@ -96,6 +96,11 @@
 | `internal/safety/ratelimit.go` | Modified | W2-4 | Per-recipient limits, CheckAndRecordSend(statePath, recipient), GetRateStatus with top-10 |
 | `internal/safety/ratelimit_test.go` | Modified | W2-4 | Updated CheckAndRecordSend calls with recipient param |
 | `internal/daemon/daemon.go` | Modified | W2-4 | Pass p.To to CheckAndRecordSend in all send handlers |
+| `internal/safety/audit.go` | Modified | W2-5 | HashJID, LoadOrCreateSalt, InitAuditHashing, ReadAuditEntries, PurgeAuditBefore, EnforceRetention, ComputeAuditStats |
+| `internal/config/config.go` | Modified | W2-5 | audit.hash_recipients, audit.retention_days config |
+| `cmd/audit.go` | Created | W2-5 | export/purge/stats subcommands |
+| `cmd/root.go` | Modified | W2-5 | Added audit to bypass list |
+| `internal/daemon/daemon.go` | Modified | W2-5 | InitAuditHashing + EnforceRetention on startup |
 
 **Legend:** Created | Modified | Deleted
 
@@ -241,6 +246,26 @@
 - Unique recipients/day: 50 limit
 - CleanExpiredEntries cleans per-recipient timestamps, deletes empty keys
 - GetRateStatus includes unique_recipients_day, top 10 recipients by send count
+
+### Validation
+- [x] `go build ./...` passes
+- [x] `go vet ./...` passes
+- [x] `go test ./...` passes
+
+---
+
+---
+## 2026-04-05 - W2-5: Enhanced Audit Log — JID hashing + export/purge/stats
+
+**Status:** ✅ Complete
+
+### What was implemented
+- JID hashing with sha256(jid + salt), salt auto-generated at ~/.config/gowa/audit.salt
+- InitAuditHashing/DisableAuditHashing for package-level hash config
+- ReadAuditEntries, PurgeAuditBefore, EnforceRetention, ComputeAuditStats
+- `gowa audit export --format jsonl|csv|json`, `gowa audit purge --before --confirm`, `gowa audit stats`
+- Config `audit.hash_recipients: true`, `audit.retention_days: 90`
+- Daemon enforces retention on startup
 
 ### Validation
 - [x] `go build ./...` passes
