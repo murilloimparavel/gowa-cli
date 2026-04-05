@@ -57,6 +57,7 @@ Get started:
 		case path == "gowa pair",
 			path == "gowa logout",
 			path == "gowa version",
+			path == "gowa context",
 			strings.HasPrefix(path, "gowa daemon"),
 			strings.HasPrefix(path, "gowa completion"):
 			jsonFlag, _ := cmd.Flags().GetBool("json")
