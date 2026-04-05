@@ -189,14 +189,26 @@ func pairWithQR(ctx context.Context, waClient *whatsapp.WaClient, qrFile string,
 
 		case "success":
 			jid := waClient.UnderlyingClient().Store.ID.String()
+			if !jsonMode {
+				fmt.Fprintln(os.Stderr, "Paired successfully!")
+				fmt.Fprintf(os.Stderr, "  JID: %s\n", jid)
+			}
+
+			// Wait for phone to complete its side of the handshake,
+			// then reconnect to establish the authenticated session.
+			if err := postPairReconnect(waClient, jsonMode); err != nil {
+				if !jsonMode {
+					fmt.Fprintf(os.Stderr, "  Warning: post-pair reconnect failed: %s\n", err)
+					fmt.Fprintln(os.Stderr, "  Session was saved. Try 'gowa daemon start' to verify.")
+				}
+			}
+
 			if jsonMode {
 				emitJSON(os.Stdout, map[string]any{
 					"event": "paired",
 					"jid":   jid,
 				})
 			} else {
-				fmt.Fprintln(os.Stderr, "Paired successfully!")
-				fmt.Fprintf(os.Stderr, "  JID: %s\n", jid)
 				homeDir, _ := os.UserHomeDir()
 				fmt.Fprintf(os.Stderr, "  Session saved to: %s\n", filepath.Join(homeDir, ".config", "gowa", "session.db"))
 			}
@@ -328,14 +340,23 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 
 			if evt.Event == "success" {
 				jid := waClient.UnderlyingClient().Store.ID.String()
+				if !jsonMode {
+					fmt.Fprintln(os.Stderr, "Paired successfully!")
+					fmt.Fprintf(os.Stderr, "  JID: %s\n", jid)
+				}
+
+				if err := postPairReconnect(waClient, jsonMode); err != nil {
+					if !jsonMode {
+						fmt.Fprintf(os.Stderr, "  Warning: post-pair reconnect failed: %s\n", err)
+						fmt.Fprintln(os.Stderr, "  Session was saved. Try 'gowa daemon start' to verify.")
+					}
+				}
+
 				if jsonMode {
 					emitJSON(os.Stdout, map[string]any{
 						"event": "paired",
 						"jid":   jid,
 					})
-				} else {
-					fmt.Fprintln(os.Stderr, "Paired successfully!")
-					fmt.Fprintf(os.Stderr, "  JID: %s\n", jid)
 				}
 				return nil
 			}
@@ -352,6 +373,34 @@ func pairWithPhone(ctx context.Context, waClient *whatsapp.WaClient, phone strin
 			return ctx.Err()
 		}
 	}
+}
+
+// postPairReconnect waits for the phone to finish its handshake, then
+// disconnects and reconnects to establish the authenticated session.
+// This matches the whatsmeow protocol flow:
+//   PairSuccess → Disconnect (auto) → Connect() → Connected
+func postPairReconnect(waClient *whatsapp.WaClient, jsonMode bool) error {
+	if !jsonMode {
+		fmt.Fprintln(os.Stderr, "  Completing handshake...")
+	}
+
+	// Give the phone time to finish its side of the pairing handshake
+	time.Sleep(3 * time.Second)
+
+	// Disconnect the pairing websocket cleanly
+	waClient.UnderlyingClient().Disconnect()
+	time.Sleep(1 * time.Second)
+
+	// Reconnect with the new authenticated session
+	if err := waClient.UnderlyingClient().Connect(); err != nil {
+		return fmt.Errorf("reconnect failed: %w", err)
+	}
+
+	// Wait for the authenticated connection to stabilize
+	time.Sleep(3 * time.Second)
+	waClient.UnderlyingClient().Disconnect()
+
+	return nil
 }
 
 func emitJSON(w *os.File, data map[string]any) {

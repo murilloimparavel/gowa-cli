@@ -923,6 +923,21 @@ func (d *Daemon) registerHandlers() {
 		return groups, nil
 	})
 
+	d.server.Register("group.subgroups", func(params json.RawMessage) (interface{}, error) {
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		if p.JID == "" {
+			return nil, fmt.Errorf("'jid' is required (community JID)")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return d.wa.GetSubGroups(ctx, p.JID)
+	})
+
 	d.server.Register("group.info", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
 			JID string `json:"jid"`

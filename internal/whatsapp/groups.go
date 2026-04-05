@@ -154,6 +154,34 @@ func (w *WaClient) GetGroupInfoFromLink(ctx context.Context, code string) (*Grou
 	return groupInfoToDetail(gi), nil
 }
 
+// SubGroupInfo is a lightweight representation of a community sub-group.
+type SubGroupInfo struct {
+	JID  string `json:"jid"`
+	Name string `json:"name"`
+}
+
+// GetSubGroups returns the sub-groups (linked groups) of a WhatsApp community.
+func (w *WaClient) GetSubGroups(ctx context.Context, communityJID string) ([]SubGroupInfo, error) {
+	jid, err := parseJID(communityJID)
+	if err != nil {
+		return nil, err
+	}
+
+	targets, err := w.client.GetSubGroups(ctx, jid)
+	if err != nil {
+		return nil, wrapError("getting community sub-groups", err)
+	}
+
+	subs := make([]SubGroupInfo, len(targets))
+	for i, t := range targets {
+		subs[i] = SubGroupInfo{
+			JID:  t.JID.String(),
+			Name: t.Name,
+		}
+	}
+	return subs, nil
+}
+
 // groupInfoToDetail converts a whatsmeow types.GroupInfo to our GroupDetail.
 func groupInfoToDetail(gi *types.GroupInfo) *GroupDetail {
 	detail := &GroupDetail{

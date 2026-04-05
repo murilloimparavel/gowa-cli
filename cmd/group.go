@@ -372,6 +372,56 @@ var groupJoinCmd = &cobra.Command{
 	},
 }
 
+var groupSubgroupsCmd = &cobra.Command{
+	Use:   "subgroups <community-jid>",
+	Short: "List sub-groups of a WhatsApp community",
+	Example: `  gowa group subgroups 120363406529745145@g.us
+  gowa group subgroups 120363406529745145@g.us --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		jid := args[0]
+
+		if err := safety.ValidateGroupJID(jid); err != nil {
+			return &clierr.CLIError{
+				Type:     "usage_error",
+				Code:     2,
+				Message:  fmt.Sprintf("Invalid community JID: %s", err),
+				Recovery: "Community JIDs end with @g.us, e.g. 120363012345678901@g.us",
+			}
+		}
+
+		resp, err := runCtx.DaemonClient.Call("group.subgroups", map[string]string{"jid": jid})
+		if err != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  fmt.Sprintf("Failed to get sub-groups: %s", err),
+				Recovery: "Check daemon status with 'gowa daemon status'",
+				Original: err,
+			}
+		}
+		if resp.Error != nil {
+			return &clierr.CLIError{
+				Type:     "daemon_error",
+				Code:     5,
+				Message:  resp.Error.Message,
+				Recovery: "Check daemon logs with 'gowa daemon logs'",
+			}
+		}
+
+		data, _ := json.Marshal(resp.Result)
+		var subs []map[string]interface{}
+		if err := json.Unmarshal(data, &subs); err != nil {
+			return fmt.Errorf("parsing sub-groups: %w", err)
+		}
+
+		return runCtx.Formatter.Format(subs, []output.Column{
+			{Name: "JID", Field: "jid"},
+			{Name: "NAME", Field: "name"},
+		})
+	},
+}
+
 var groupInfoCmd = &cobra.Command{
 	Use:   "info <jid>",
 	Short: "Show group details",
@@ -479,6 +529,7 @@ func init() {
 	groupJoinCmd.Flags().Bool("dry-run", false, "Preview without joining the group")
 
 	groupCmd.AddCommand(groupListCmd)
+	groupCmd.AddCommand(groupSubgroupsCmd)
 	groupCmd.AddCommand(groupInfoCmd)
 	groupCmd.AddCommand(groupCreateCmd)
 	groupCmd.AddCommand(groupLeaveCmd)
