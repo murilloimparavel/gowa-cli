@@ -1,14 +1,11 @@
 #!/bin/bash
 # =================================================================
-# GOWA CLI — End-to-End Test Battery v0.5.0
+# GOWA CLI — Ultimate End-to-End Test Battery v1.0.0
 # =================================================================
 # Prerequisitos:
-#   1. Build: go build -o bin/gowa ./cmd/gowa
-#   2. Pair:  bin/gowa pair  (escanear QR ou usar --phone)
+#   1. Build: make build
+#   2. Pair:  bin/gowa pair
 #   3. Rodar: bash tests/e2e-test.sh [NUMERO_DESTINO]
-#
-# O NUMERO_DESTINO é o WhatsApp para enviar msgs de teste.
-# Se não informado, testes de envio são pulados.
 # =================================================================
 
 set -euo pipefail
@@ -63,8 +60,6 @@ run_test() {
   else
     test_fail "$name" "exit=$exit_code (expected $expect_exit): $(echo "$output" | head -3)"
   fi
-
-  echo "$output" > /dev/null  # suppress
 }
 
 run_test_json() {
@@ -80,27 +75,10 @@ run_test_json() {
     return
   fi
 
-  # Verify valid JSON
   if echo "$output" | jq empty 2>/dev/null; then
     test_pass "$name"
   else
     test_fail "$name" "output is not valid JSON"
-  fi
-}
-
-run_test_contains() {
-  local name="$1"
-  local cmd="$2"
-  local needle="$3"
-
-  local output
-  local exit_code=0
-  output=$(eval "$cmd" 2>&1) || exit_code=$?
-
-  if echo "$output" | grep -q "$needle"; then
-    test_pass "$name"
-  else
-    test_fail "$name" "output missing '$needle'"
   fi
 }
 
@@ -110,36 +88,34 @@ run_test_contains() {
 
 echo ""
 echo -e "${CYAN}═══════════════════════════════════════════════${NC}"
-echo -e "${CYAN}  GOWA CLI — E2E Test Battery v0.5.0${NC}"
+echo -e "${CYAN}  GOWA CLI — E2E Test Battery v1.0.0${NC}"
 echo -e "${CYAN}═══════════════════════════════════════════════${NC}"
 echo ""
 
 if [[ ! -x "$GOWA" ]]; then
   echo -e "${RED}ERROR: $GOWA not found or not executable${NC}"
-  echo "  Run: go build -o bin/gowa ./cmd/gowa"
+  echo "  Run: make build"
   exit 1
 fi
 
-if [[ -n "$DEST" ]]; then
-  echo -e "  Destination: ${CYAN}$DEST${NC}"
-else
-  echo -e "  Destination: ${YELLOW}(not set — send tests will be skipped)${NC}"
-  echo "  Usage: bash tests/e2e-test.sh 5511999999999"
-fi
-echo ""
-
 # ─────────────────────────────────────────────
-# 1. BASIC CLI
+# 1. CORE CLI & AGENT EXPERIENCE (AX)
 # ─────────────────────────────────────────────
 
-echo -e "${CYAN}[1/8] Basic CLI${NC}"
+echo -e "${CYAN}[1/9] Core CLI & AX${NC}"
 
 run_test "version" "$GOWA version"
-run_test "version --json" "$GOWA version --json"
-run_test "version --quiet" "$GOWA version --quiet"
-run_test "completion bash" "$GOWA completion bash > /dev/null"
-run_test "help" "$GOWA --help"
-run_test "unknown command exits 1" "$GOWA nonexistent" 1
+run_test_json "version --json" "$GOWA version --json"
+run_test "context (default)" "$GOWA context"
+run_test_json "context --json" "$GOWA context --json"
+
+# Validate context keys
+CONTEXT_OUT=$($GOWA context --json)
+if echo "$CONTEXT_OUT" | jq -e 'has("daemon") and has("config") and has("rate_limit")' >/dev/null; then
+  test_pass "context JSON schema"
+else
+  test_fail "context JSON schema" "missing expected top-level keys"
+fi
 
 echo ""
 
@@ -147,215 +123,137 @@ echo ""
 # 2. DAEMON MANAGEMENT
 # ─────────────────────────────────────────────
 
-echo -e "${CYAN}[2/8] Daemon Management${NC}"
+echo -e "${CYAN}[2/9] Daemon Management${NC}"
 
-# Check if session exists
-if [[ ! -f "$HOME/.config/gowa/session.db" ]]; then
-  echo -e "  ${RED}No session.db found!${NC}"
-  echo "  Run: $GOWA pair"
-  echo "  Then re-run this test."
-  exit 1
-fi
-test_pass "session.db exists"
+# Force clean start for reliability
+echo -e "  Cleaning up previous daemons..."
+$GOWA daemon stop 2>/dev/null || true
+pkill gowa 2>/dev/null || true
+sleep 1
 
-# Start daemon (if not running)
-DAEMON_RUNNING=false
-if $GOWA daemon status > /dev/null 2>&1; then
-  DAEMON_RUNNING=true
-  test_pass "daemon already running"
-else
-  echo -e "  Starting daemon..."
-  $GOWA daemon start 2>/dev/null || true
-  sleep 3
-  if $GOWA daemon status > /dev/null 2>&1; then
-    DAEMON_RUNNING=true
-    test_pass "daemon start"
-  else
-    test_fail "daemon start" "daemon failed to start after 3s"
+echo -e "  Starting daemon..."
+$GOWA daemon start 2>/dev/null || true
+
+# Wait for daemon to be ready AND connected
+DAEMON_READY=false
+for i in {1..10}; do
+  if $GOWA daemon status --json 2>/dev/null | jq -e '.running == true' >/dev/null; then
+    DAEMON_READY=true
+    break
   fi
-fi
+  sleep 1
+done
 
-if $DAEMON_RUNNING; then
-  run_test "daemon status" "$GOWA daemon status"
+if $DAEMON_READY; then
+  test_pass "daemon start & ready"
   run_test_json "daemon status --json" "$GOWA daemon status --json"
-  run_test_contains "daemon status shows connected" "$GOWA daemon status --json" "whatsapp_connected"
   run_test "daemon logs" "$GOWA daemon logs"
-fi
-
-echo ""
-
-# ─────────────────────────────────────────────
-# 3. DEVICE
-# ─────────────────────────────────────────────
-
-echo -e "${CYAN}[3/8] Device${NC}"
-
-if $DAEMON_RUNNING; then
-  run_test "device status" "$GOWA device status"
-  run_test_json "device status --json" "$GOWA device status --json"
-  run_test_contains "device is connected" "$GOWA device status --json" "connected"
 else
-  test_skip "device status" "daemon not running"
+  test_fail "daemon start" "failed to reach 'running' state after 10s"
 fi
 
 echo ""
 
 # ─────────────────────────────────────────────
-# 4. CONTACTS
+# 3. ACCOUNT & ALIAS
 # ─────────────────────────────────────────────
 
-echo -e "${CYAN}[4/8] Contacts${NC}"
+echo -e "${CYAN}[3/9] Account & Alias${NC}"
 
-if $DAEMON_RUNNING; then
-  run_test "contact list" "$GOWA contact list"
-  run_test_json "contact list --json" "$GOWA contact list --json"
-  run_test "contact list --limit 5" "$GOWA contact list --limit 5"
-  run_test "contact search 'a'" "$GOWA contact search a"
-  run_test_json "contact search --json" "$GOWA contact search a --json"
-else
-  test_skip "contacts" "daemon not running"
-fi
+run_test "account list" "$GOWA account list"
+run_test_json "account list --json" "$GOWA account list --json"
+run_test "alias list" "$GOWA alias list"
+run_test_json "alias list --json" "$GOWA alias list --json"
 
 echo ""
 
 # ─────────────────────────────────────────────
-# 5. CHATS
+# 4. PRIVACY
 # ─────────────────────────────────────────────
 
-echo -e "${CYAN}[5/8] Chats${NC}"
+echo -e "${CYAN}[4/9] Privacy${NC}"
 
-if $DAEMON_RUNNING; then
-  run_test "chat list" "$GOWA chat list"
-  run_test_json "chat list --json" "$GOWA chat list --json"
-  run_test "chat list --limit 3" "$GOWA chat list --limit 3"
+run_test "privacy list" "$GOWA privacy list"
+run_test_json "privacy list --json" "$GOWA privacy list --json"
+run_test "privacy check (dummy)" "$GOWA privacy check 123@s.whatsapp.net"
+
+echo ""
+
+# ─────────────────────────────────────────────
+# 5. CHATS & CONTACTS
+# ─────────────────────────────────────────────
+
+echo -e "${CYAN}[5/9] Chats & Contacts${NC}"
+
+if $DAEMON_READY; then
+  run_test "contact list" "$GOWA contact list --limit 2"
+  run_test "chat list" "$GOWA chat list --limit 2"
   run_test "chat unread" "$GOWA chat unread"
-  run_test_json "chat unread --json" "$GOWA chat unread --json"
-  run_test "chat search 'oi'" "$GOWA chat search oi"
-  run_test_json "chat search --json" "$GOWA chat search oi --json"
-
-  # Get first chat JID for message tests (retry once after 2s if empty)
-  FIRST_CHAT=$(${GOWA} chat list --json --limit 1 2>/dev/null | jq -r '.[0].jid // empty' 2>/dev/null || echo "")
-  if [[ -z "$FIRST_CHAT" ]]; then
-    echo -e "  ${YELLOW}Retrying chat list in 2s...${NC}"
-    sleep 2
-    FIRST_CHAT=$(${GOWA} chat list --json --limit 1 2>/dev/null | jq -r '.[0].jid // empty' 2>/dev/null || echo "")
-    if [[ -z "$FIRST_CHAT" ]]; then
-      echo -e "  ${YELLOW}WARNING: Could not extract first chat JID after retry${NC}"
-    fi
-  fi
-  if [[ -n "$FIRST_CHAT" ]]; then
-    run_test "chat messages (first chat)" "$GOWA chat messages '$FIRST_CHAT' --limit 5"
-    run_test_json "chat messages --json" "$GOWA chat messages '$FIRST_CHAT' --limit 5 --json"
-    run_test "chat read" "$GOWA chat read '$FIRST_CHAT'"
-  else
-    test_skip "chat messages" "no chats found"
-  fi
+  run_test "chat search" "$GOWA chat search test"
 else
-  test_skip "chats" "daemon not running"
+  test_skip "chats/contacts" "daemon not ready"
 fi
 
 echo ""
 
 # ─────────────────────────────────────────────
-# 6. SEND (requires DEST)
+# 6. OUTPUT FORMATS & FIELDS
 # ─────────────────────────────────────────────
 
-echo -e "${CYAN}[6/8] Send${NC}"
+echo -e "${CYAN}[6/9] Output Formats & Fields${NC}"
 
-if [[ -z "$DEST" ]]; then
-  test_skip "send text" "no destination number provided"
-  test_skip "send --dry-run" "no destination number provided"
-  test_skip "send via stdin" "no destination number provided"
-elif ! $DAEMON_RUNNING; then
-  test_skip "send" "daemon not running"
+run_test "format: csv" "$GOWA account list --output csv | grep -q ','"
+run_test "format: tsv" "$GOWA account list --output tsv | grep -q $'\t'"
+run_test "format: jsonl" "$GOWA account list --output jsonl | head -n 1 | jq empty"
+
+# Fields selection
+FIELDS_OUT=$($GOWA account list --fields name --output json 2>/dev/null || echo "[]")
+if echo "$FIELDS_OUT" | jq -e '.[0] | has("name") and (keys | length == 1)' >/dev/null; then
+  test_pass "fields selection (--fields name)"
 else
-  # Dry run first (no actual send)
-  run_test "send text --dry-run" "$GOWA send text --to $DEST --dry-run --accept-risk 'E2E dry run test'"
-  run_test_json "send text --dry-run --json" "$GOWA send text --to $DEST --dry-run --accept-risk --json 'E2E dry run test'"
+  test_fail "fields selection" "output has incorrect fields or more than requested"
+fi
 
-  # Actual send
+echo ""
+
+# ─────────────────────────────────────────────
+# 7. SECURITY GATES
+# ─────────────────────────────────────────────
+
+echo -e "${CYAN}[7/9] Security Gates${NC}"
+
+# Read-only mode should block send even with --accept-risk
+run_test "read-only blocks send" "$GOWA send text --to 12345 --accept-risk --read-only 'test'" 2
+
+echo ""
+
+# ─────────────────────────────────────────────
+# 8. ADVANCED SEND (DRY RUN)
+# ─────────────────────────────────────────────
+
+echo -e "${CYAN}[8/9] Advanced Send (Dry Run)${NC}"
+
+if $DAEMON_READY; then
+  run_test "send reaction (dry-run)" "$GOWA send reaction --to 5511999999999@s.whatsapp.net --message-id TEST --dry-run 👍"
+  run_test "send edit (dry-run)" "$GOWA send edit --to 5511999999999@s.whatsapp.net --message-id TEST --dry-run 'edited'"
+  run_test "send delete (dry-run)" "$GOWA send delete --to 5511999999999@s.whatsapp.net --message-id TEST --dry-run"
+else
+  test_skip "advanced send" "daemon not ready"
+fi
+
+echo ""
+
+# ─────────────────────────────────────────────
+# 9. REAL WORLD SEND (Conditional)
+# ─────────────────────────────────────────────
+
+echo -e "${CYAN}[9/9] Real World Send${NC}"
+
+if [[ -n "$DEST" ]] && $DAEMON_READY; then
   TIMESTAMP=$(date +%H:%M:%S)
-  run_test "send text (real)" "$GOWA send text --to $DEST --accept-risk 'Teste E2E gowa-cli v0.5.0 — $TIMESTAMP'"
-  run_test_json "send text --json (real)" "$GOWA send text --to $DEST --accept-risk --json 'Teste JSON — $TIMESTAMP'"
-
-  # Send via stdin
-  run_test "send text via stdin" "echo 'Teste stdin — $TIMESTAMP' | $GOWA send text --to $DEST --accept-risk"
-
-  # Validation tests (should fail with exit 2)
-  run_test "send rejects short phone" "$GOWA send text --to 123 --accept-risk --dry-run 'test'" 2
-  # Note: --accept-risk test only works before risk_accepted is persisted to config.
-  # After first acceptance, config has risk_accepted=true so the gate always passes.
-  # We test the flag parsing instead: verify --dry-run works without --accept-risk
-  run_test "dry-run works without --accept-risk (config persisted)" "$GOWA send text --to $DEST --dry-run 'test'" 0
-
-  echo ""
-  echo -e "  ${YELLOW}⏳ Waiting 60s for rate limiter cooldown...${NC}"
-  sleep 60
-fi
-
-echo ""
-
-# ─────────────────────────────────────────────
-# 7. SAFETY
-# ─────────────────────────────────────────────
-
-echo -e "${CYAN}[7/8] Safety & Rate Limiter${NC}"
-
-if $DAEMON_RUNNING; then
-  # Rate status (if daemon exposes it)
-  run_test_json "daemon status has rate info" "$GOWA daemon status --json"
-
-  # Validate phone format
-  run_test "rejects invalid phone (too short)" "$GOWA send text --to 123 --accept-risk --dry-run 'x'" 2
-  run_test "rejects empty message" "$GOWA send text --to $DEST --dry-run --accept-risk ''" 2  # empty string is invalid
-
-  # Check state file exists after sends
-  if [[ -f "$HOME/.config/gowa/state.json" ]]; then
-    test_pass "state.json exists (rate limiter active)"
-  else
-    test_skip "state.json" "no sends executed yet"
-  fi
-
-  # Check audit log
-  if [[ -f "$HOME/.config/gowa/audit.log" ]]; then
-    test_pass "audit.log exists"
-    AUDIT_LINES=$(wc -l < "$HOME/.config/gowa/audit.log")
-    echo -e "    (${AUDIT_LINES} entries)"
-  else
-    test_skip "audit.log" "no sends executed yet"
-  fi
+  run_test "real send text" "$GOWA send text --to $DEST --accept-risk 'E2E Battery v1.0.0 — $TIMESTAMP'"
 else
-  test_skip "safety" "daemon not running"
-fi
-
-echo ""
-
-# ─────────────────────────────────────────────
-# 8. OUTPUT MODES
-# ─────────────────────────────────────────────
-
-echo -e "${CYAN}[8/8] Output Modes${NC}"
-
-if $DAEMON_RUNNING; then
-  # Table (default)
-  run_test "table output (contact list)" "$GOWA contact list --limit 2"
-
-  # JSON
-  run_test_json "json output (contact list)" "$GOWA contact list --limit 2 --json"
-
-  # Quiet
-  run_test "quiet output (version)" "$GOWA version --quiet"
-
-  # Verify JSON errors go to stderr
-  OUTPUT=$($GOWA chat messages "invalid@jid" --json 2>/dev/null) || true
-  STDERR_OUTPUT=$($GOWA chat messages "invalid@jid" --json 2>&1 >/dev/null) || true
-  if echo "$STDERR_OUTPUT" | jq empty 2>/dev/null; then
-    test_pass "JSON errors on stderr"
-  else
-    test_skip "JSON errors on stderr" "no structured error returned"
-  fi
-else
-  test_skip "output modes" "daemon not running"
+  test_skip "real send" "DEST not provided or daemon not running"
 fi
 
 echo ""

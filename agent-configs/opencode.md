@@ -28,6 +28,7 @@ gowa group list --json
 
 ### System
 ```bash
+gowa context --json    # full system state (daemon, config, rates, etc.)
 gowa daemon status --json
 gowa device --json
 ```

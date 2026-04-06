@@ -46,9 +46,12 @@ gowa send text --to 5511999999999 "test" --dry-run --json
 ## Reading data
 
 ```bash
+# Get full system state (daemon, config, rates, unread chats)
+gowa context --json
+
 # List chats with unread counts
 gowa chat list --json
-
+...
 # Search messages (FTS5 full-text search)
 gowa chat search "invoice" --json
 

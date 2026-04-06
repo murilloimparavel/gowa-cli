@@ -78,6 +78,7 @@ Get started:
 			runCtx.Formatter = output.New(format, os.Stdout)
 			if fieldsStr, _ := cmd.Flags().GetString("fields"); fieldsStr != "" {
 				runCtx.Fields = parseFieldsFlag(fieldsStr)
+				runCtx.Formatter = output.NewFilteringFormatter(runCtx.Formatter, runCtx.Fields)
 			}
 
 			// Read-only check for bypassed write commands (e.g., logout)
@@ -142,11 +143,13 @@ Get started:
 		runCtx.Config = cfg
 		runCtx.Formatter = f
 
-		// Initialize alias resolver from config
-		initAliasResolver(cfg)
 		if fieldsStr, _ := cmd.Flags().GetString("fields"); fieldsStr != "" {
 			runCtx.Fields = parseFieldsFlag(fieldsStr)
+			runCtx.Formatter = output.NewFilteringFormatter(runCtx.Formatter, runCtx.Fields)
 		}
+
+		// Initialize alias resolver from config
+		initAliasResolver(cfg)
 
 		// Daemon-only mode: connect to running daemon
 		account, _ := cmd.Flags().GetString("account")

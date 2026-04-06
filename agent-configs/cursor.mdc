@@ -16,6 +16,7 @@ Use `gowa` to send WhatsApp messages, search chats, and manage contacts/groups.
 
 | Task | Command |
 |------|---------|
+| System context | `gowa context --json` (full state: daemon, config, rates, etc.) |
 | Send text | `gowa send text --to <jid> "<msg>" --json --accept-risk` |
 | Send image | `gowa send image --to <jid> <path> --json --accept-risk` |
 | Send file | `gowa send file --to <jid> <path> --json --accept-risk` |

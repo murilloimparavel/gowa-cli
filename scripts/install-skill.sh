@@ -139,8 +139,8 @@ configure_agents() {
   # Claude Code
   if [[ -d ".claude" ]] || command -v claude &>/dev/null; then
     install_agent_config "Claude Code" \
-      ".claude/commands" \
-      ".claude/commands/gowa.md" \
+      ".claude/skills" \
+      ".claude/skills/gowa.md" \
       "claude-code.md"
     found=$((found + 1))
   fi
@@ -166,8 +166,8 @@ configure_agents() {
   # Gemini Code Assist
   if [[ -f ".gemini/settings.json" ]] || [[ -d ".gemini" ]]; then
     install_agent_config "Gemini" \
-      ".gemini" \
-      ".gemini/gowa.md" \
+      ".gemini/skills" \
+      ".gemini/skills/gowa.md" \
       "gemini.md"
     found=$((found + 1))
   fi

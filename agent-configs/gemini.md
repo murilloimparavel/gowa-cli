@@ -26,6 +26,7 @@ gowa group list --json                       # list groups
 
 **System:**
 ```bash
+gowa context --json         # full system state (highly recommended)
 gowa daemon status --json   # connection state
 gowa device --json          # paired device info
 ```

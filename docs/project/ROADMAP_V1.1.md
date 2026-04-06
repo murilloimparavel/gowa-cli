@@ -1,48 +1,48 @@
-# GOWA CLI — v1.1.0 Roadmap (Agent-Native Integration)
+# GOWA CLI — v1.1.0 Elite Roadmap (Enterprise Agentic Platform)
 
-This roadmap outlines the path from our stable v1.0.0 foundation to an Enterprise-grade Agentic Platform. 
-
-The focus is shifted from basic WhatsApp operations to extreme daemon resilience and native integration with AI CLI agents (like Claude Code and Gemini).
+This roadmap consolidates the strategic analysis of 5 specialized agents (Security, SRE, AI-Integration, Performance, and UX) to transform `gowa-cli` into a world-class AI agent host.
 
 ---
 
-## 🥇 PRIORITY 1: Daemon Resilience (Anti-Zombie)
+## 🥇 PHASE 1: Extreme Resilience & Performance (The Foundation)
 
-The `gowa` daemon must become absolutely bulletproof against network oscillations and "half-open" TCP states (Zombie connections) before introducing heavy workloads like process spawning.
+### **Anti-Zombie State Machine (SRE)**
+- **[ ] Internal Monitor:** Implement states: `ONLINE`, `OSCILLATING` (degraded latency), `ZOMBIE_DETECTED` (ping fail).
+- **[ ] Proactive Recovery:** Forced `ResetConnection(true)` after 3 consecutive keep-alive fails (~60s).
+- **[ ] SQLite Hardening:** Inject PRAGMAs: `WAL`, `synchronous=NORMAL`, `mmap_size=256MB`, `busy_timeout=5000`.
 
-### Epics:
-- **[ ] Proactive State Machine:** Implement an internal state monitor (`ONLINE`, `OSCILLATING`, `RECONNECT_FORCED`).
-- **[ ] KeepAlive Timeout Handling:** Listen for `events.KeepAliveTimeout` from `whatsmeow`. Instead of waiting for the default 3-minute hard crash, proactively pause the message send queue (to prevent duplicates).
-- **[ ] Aggressive Reset:** If 3 consecutive keep-alive failures occur (~1 minute of silence), force `ResetConnection(true)` to kill the zombie socket and restart the handshake gracefully.
-- **[ ] SQLStore Hardening:** Ensure the DSN connection string explicitly uses `_busy_timeout=5000` and `_synchronous=NORMAL` to prevent `database is locked` panics during heavy concurrent read/writes.
-
----
-
-## 🥈 PRIORITY 2: Active Webhooks & Process Spawning
-
-Transform `gowa` from a passive CLI into an active trigger for AI agents. The daemon will not only listen for messages but actively dispatch them to webhooks or spawn local CLI processes (e.g., Claude Code).
-
-### Epics:
-- **[ ] `gowa notify set-webhook <url>`:** 
-  - Implement an internal HTTP client in the daemon.
-  - Dispatch a structured JSON payload (`wamid`, `jid`, `message.content`, `timestamp`) on every incoming message.
-  - Implement **HMAC-SHA256 signature** in headers for secure authentication.
-- **[ ] `gowa notify set-spawner <command>`:**
-  - Allow configuring a local CLI command to be executed per message (e.g., `claude --print "{{message.content}}"`).
-  - **Crucial Security:** Prevent Command Injection. Never use `bash -c`. Always use `os/exec` with strict argument separation.
-- **[ ] Bounded Worker Pool:**
-  - Implement a queue system (channel buffer) in the daemon.
-  - Limit concurrent process spawns (e.g., max 2 instances of `claude` running at the same time) to prevent CPU/RAM exhaustion (OOM crashes).
-- **[ ] Interactive TTY Bypass:**
-  - Document and configure the execution to handle the lack of a real TTY. Capture `Stdout` and `Stderr` cleanly to return the AI's response via WhatsApp.
+### **Performance I/O (Go-Guru)**
+- **[ ] Context-Aware Commands:** Use `os/exec.CommandContext` for all external calls (ffmpeg, AI agents) to ensure cascading cancellations.
+- **[ ] Memory Optimization:** Transition from `[]byte` buffers to `io.Pipe` streaming for large message payloads and media.
 
 ---
 
-## 🥉 BACKLOG: Advanced Media Storage
+## 🥈 PHASE 2: Active Notifications & Agentic Integration (The Brain)
 
-Once the integration layer is stable, optimize memory consumption for media handling.
+### **Webhooks (High Priority)**
+- **[ ] Reliable Delivery:** Internal Worker Pool with Buffered Channels for non-blocking webhook dispatch.
+- **[ ] HMAC Security:** Signature header `X-Gowa-Signature` (SHA256) with timestamp protection.
+- **[ ] Custom Templates:** Support for Handlebars-style templates in `~/.config/gowa/templates/` for flexible JSON payloads.
+- **[ ] CLI Tooling:** `gowa notify webhook [add|list|remove]`.
 
-### Epics:
-- **[ ] Pluggable Storage Interface:** Create `internal/storage` with `Put`, `Get`, `Delete` methods.
-- **[ ] Local & S3 Drivers:** Implement the default local driver and a cloud driver using `minio-go` (lightweight SDK).
-- **[ ] Streaming Uploads:** Transition WhatsApp uploads to use `whatsmeow.UploadReader` with `tempFile=nil`, streaming directly from disk/S3 instead of buffering large `[]byte` arrays in the daemon's RAM.
+### **Process Spawner & Sandboxing (SecOps)**
+- **[ ] Spawner Engine:** Subcommand `gowa notify set-spawner <cmd>`.
+- **[ ] Sandbox Isolation:** Integrated support for `bwrap` (Bubblewrap) to isolate AI agents from the host filesystem/network.
+- **[ ] Flag Injection Protection:** Validation middleware to prevent command parameter abuse from incoming WhatsApp text.
+
+### **AI Integration (AX)**
+- **[ ] Official CLI Support:** Native integration with `claude --print` and `gemini --prompt`.
+- **[ ] Context Management:** Auto-injection of `<whatsapp_context>` (last 15 messages) into the agent's prompt.
+
+---
+
+## 🥉 PHASE 3: Advanced UX & Media (The Workflow)
+
+### **Web Pairing UI (UX Enhancement)**
+- **[ ] Efemeral HTTP Server:** Implement `gowa pair --web` to spin up a temporary localhost server serving an HTML pairing page.
+- **[ ] Auto-Open Browser:** Integration with OS-native commands to open the browser automatically on start.
+- **[ ] Real-time Refresh:** Ensure the web page updates immediately when `whatsmeow` generates a new QR code.
+
+### **Observability**
+- **[ ] Trace Logs:** Unified log format: `RECV | FILTER | TEMPLATE | DISPATCH`.
+- **[ ] Notify Logs:** `gowa notify logs --follow`.

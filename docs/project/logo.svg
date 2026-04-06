@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#25D366;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#128C7E;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <!-- WhatsApp Bubble Background -->
+  <path d="M256 32C114.6 32 0 146.6 0 288c0 45.8 11.8 89 32.4 126.7L0 512l101.1-33.1C144.1 499.5 197.9 512 256 512c141.4 0 256-114.6 256-256S397.4 32 256 32z" fill="url(#grad1)"/>
+  
+  <!-- Terminal Window -->
+  <rect x="100" y="140" width="312" height="200" rx="15" fill="#1A1A1B" />
+  
+  <!-- CLI Prompt -->
+  <text x="130" y="210" font-family="monospace" font-size="60" fill="#00ADD8" font-weight="bold">>_</text>
+  
+  <!-- Gage Lightning Bolt -->
+  <path d="M320 120 L240 260 L300 260 L220 400" stroke="#FFD700" stroke-width="15" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" />
+  
+  <!-- GOWA Text -->
+  <text x="130" y="300" font-family="sans-serif" font-size="50" fill="white" font-weight="bold">GOWA</text>
+</svg>

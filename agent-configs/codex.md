@@ -3,9 +3,9 @@
 Use the `gowa` command-line tool to interact with WhatsApp.
 
 ## Setup
-The gowa daemon must be running. Check with:
+The gowa daemon must be running. Check full system state (daemon, config, rates, etc.) with:
 ```bash
-gowa daemon status --json
+gowa context --json
 ```
 
 If not running, start it:

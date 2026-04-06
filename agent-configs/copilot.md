@@ -32,6 +32,7 @@ gowa send text --to <jid> "<msg>" --dry-run --json  # no side effects
 
 ### System
 ```bash
+gowa context --json    # full system state (daemon, config, rates, etc.)
 gowa daemon status --json
 gowa device --json
 ```

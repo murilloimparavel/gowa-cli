@@ -5,6 +5,7 @@ WhatsApp CLI with JSON output, semantic exit codes, and built-in safety.
 
 ## Setup check
 ```bash
+gowa context --json    # full system state (daemon, config, rates, etc.)
 gowa daemon status --json
 ```
 If daemon is not running: `gowa daemon start`

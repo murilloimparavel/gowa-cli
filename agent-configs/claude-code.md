@@ -4,11 +4,16 @@ Use the `gowa` CLI to interact with WhatsApp. The daemon must be running (`gowa 
 
 ## Common workflows
 
-### Check status
+### Check full system state
+```bash
+gowa context --json
+```
+
+### Check daemon status
 ```bash
 gowa daemon status --json
 ```
-
+...
 ### Send a text message
 ```bash
 gowa send text --to <JID_OR_PHONE> "<message>" --json --accept-risk
