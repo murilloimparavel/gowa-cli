@@ -9,7 +9,8 @@
   <p align="center">
     <a href="README.md">🇺🇸 English</a> | 
     <a href="README.pt-br.md">🇧🇷 Português</a> | 
-    <a href="README.es.md">🇪🇸 Español</a>
+    <a href="README.es.md">🇪🇸 Español</a> |
+    <a href="README.hi.md">🇮🇳 हिन्दी</a>
   </p>
   <p align="center">
     <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go" alt="Versão Go"></a>
