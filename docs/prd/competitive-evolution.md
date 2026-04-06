@@ -102,7 +102,7 @@ Executing this PRD positions gowa-cli as the only WhatsApp CLI that is simultane
 - Use `modernc.org/sqlite` (already in go.mod) so CGO_ENABLED=0 works. No special build flags needed.
 - GoReleaser `builds[0].env: [CGO_ENABLED=0]` and `flags: [-trimpath]`
 - Ldflags: `-s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}`
-- Note: version variables are in `main.go` (package main), set via `cmd.SetVersion()`. Verify exact variable names in `main.go` before implementing.
+- Note: version variables are in `cmd/gowa/main.go` (package main), set via `cmd.SetVersion()`. Verify exact variable names in `cmd/gowa/main.go` before implementing.
 - Archive format: `tar.gz` for linux/darwin, `zip` for windows
 - Changelog: `use: git`, `filters.exclude: ['^docs:', '^test:', '^chore:']`
 

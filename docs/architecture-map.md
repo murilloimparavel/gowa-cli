@@ -18,7 +18,7 @@ GOWA CLI (`gowa`) is a Go command-line tool that provides scriptable, agent-frie
 ```
 +----------------------------------------------------------------------+
 |                           CLI PROCESS                                 |
-|  main.go --> cmd/root.go (cobra + RunContext)                        |
+|  cmd/gowa/main.go --> cmd/root.go (cobra + RunContext)             |
 |                                                                       |
 |  +------------------+  +-----------+  +---------------------------+  |
 |  | cmd/pair.go      |  | cmd/      |  | cmd/send.go              |  |
