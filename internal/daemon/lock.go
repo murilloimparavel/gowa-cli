@@ -196,5 +196,6 @@ func CleanStale(paths *Paths) {
 	os.Remove(paths.PID)
 	os.Remove(paths.Socket)
 	os.Remove(paths.Token)
-	os.Remove(paths.Lock)
+	// Do NOT remove paths.Lock. flock uses the file existence to manage exclusivity.
+	// Removing it while another process is starting could cause race conditions.
 }

@@ -146,7 +146,7 @@ Download from [GitHub Releases](https://github.com/murilloimparavel/gowa-cli/rel
 ```bash
 GOOS=linux   GOARCH=arm64 go build -o gowa-linux-arm64 .
 GOOS=darwin  GOARCH=arm64 go build -o gowa-darwin-arm64 .
-GOOS=windows GOARCH=amd64 go build -o gowa.exe .
+GOOS=windows GOARCH=amd64 go build -o bin/gowa.exe ./cmd/gowa/cmd/gowa
 ```
 
 ---
@@ -523,7 +523,7 @@ All state is stored locally in `~/.config/gowa/`:
 ```bash
 git clone https://github.com/murilloimparavel/gowa-cli
 cd gowa-cli
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 ```
 
 ### Build with version info
@@ -598,7 +598,7 @@ We welcome contributions from everyone. See [CONTRIBUTING.md](CONTRIBUTING.md) f
 ```bash
 git clone https://github.com/YOUR_USERNAME/gowa-cli.git
 cd gowa-cli
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 go test ./...
 go fmt ./... && go vet ./...
 ```

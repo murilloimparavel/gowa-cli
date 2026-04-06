@@ -40,7 +40,7 @@ git clone https://github.com/YOUR_USERNAME/gowa-cli.git
 cd gowa-cli
 
 # 3. Build
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 
 # 4. Run tests
 go test ./...
@@ -151,7 +151,7 @@ git clone https://github.com/SEU_USUARIO/gowa-cli.git
 cd gowa-cli
 
 # 3. Build
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 
 # 4. Rodar testes
 go test ./...
@@ -208,7 +208,7 @@ git clone https://github.com/TU_USUARIO/gowa-cli.git
 cd gowa-cli
 
 # 3. Build
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 
 # 4. Ejecutar tests
 go test ./...

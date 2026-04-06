@@ -3,8 +3,8 @@
 # GOWA CLI — End-to-End Test Battery v0.5.0
 # =================================================================
 # Prerequisitos:
-#   1. Build: go build -o gowa .
-#   2. Pair:  ./gowa pair  (escanear QR ou usar --phone)
+#   1. Build: go build -o bin/gowa ./cmd/gowa
+#   2. Pair:  bin/gowa pair  (escanear QR ou usar --phone)
 #   3. Rodar: bash tests/e2e-test.sh [NUMERO_DESTINO]
 #
 # O NUMERO_DESTINO é o WhatsApp para enviar msgs de teste.
@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-GOWA="./gowa"
+GOWA="bin/gowa"
 DEST="${1:-}"
 PASS=0
 FAIL=0
@@ -116,7 +116,7 @@ echo ""
 
 if [[ ! -x "$GOWA" ]]; then
   echo -e "${RED}ERROR: $GOWA not found or not executable${NC}"
-  echo "  Run: go build -o gowa ."
+  echo "  Run: go build -o bin/gowa ./cmd/gowa"
   exit 1
 fi
 

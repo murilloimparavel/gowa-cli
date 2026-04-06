@@ -62,10 +62,10 @@ internal/
 
 ```bash
 # Build
-go build -o gowa .
+go build -o bin/gowa ./cmd/gowa
 
 # Run directly
-go run . send text --to 5511999999999 "Hello"
+go run ./cmd/gowa send text --to 5511999999999 "Hello"
 
 # Test all packages
 go test ./...
@@ -78,7 +78,7 @@ go test ./internal/output/...
 go vet ./...
 
 # Build with version info (release)
-go build -ldflags "-X cmd.cliVersion=1.0.0 -X cmd.cliCommit=$(git rev-parse --short HEAD) -X cmd.cliDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o gowa .
+go build -ldflags "-X cmd.cliVersion=1.0.0 -X cmd.cliCommit=$(git rev-parse --short HEAD) -X cmd.cliDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o bin/gowa ./cmd/gowa
 ```
 
 ## Code Conventions
@@ -188,3 +188,5 @@ Config file: `~/.config/gowa/config.yaml`
 1. Add validator function to `internal/safety/validate.go`
 2. Return descriptive error with expected format example
 3. Call from command before any processing
+y processing
+ing

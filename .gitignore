@@ -1,5 +1,5 @@
 # Binary
-gowa
+/gowa
 gowa-cli
 gowa.exe
 dist/
@@ -42,4 +42,4 @@ __debug_bin*
 docs/session-handoffs/
 /bin/
 /dist/
-gowa
+/gowa
