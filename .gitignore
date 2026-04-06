@@ -43,3 +43,4 @@ docs/session-handoffs/
 /bin/
 /dist/
 /gowa
+.playwright-cli/
