@@ -8,7 +8,7 @@ before:
     - go mod tidy
     - go generate ./...
     # Generate shell completions for packaging
-    - sh -c 'rm -rf completions && mkdir -p completions && go run . completion bash > completions/gowa.bash && go run . completion zsh > completions/gowa.zsh && go run . completion fish > completions/gowa.fish'
+    - sh -c 'rm -rf completions && mkdir -p completions && go run ./cmd/gowa completion bash > completions/gowa.bash && go run ./cmd/gowa completion zsh > completions/gowa.zsh && go run ./cmd/gowa completion fish > completions/gowa.fish'
 
 builds:
   - id: gowa
