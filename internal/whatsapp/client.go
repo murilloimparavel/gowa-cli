@@ -161,6 +161,14 @@ func (w *WaClient) NeedsPairing() bool {
 	return w.client.Store.ID == nil
 }
 
+// GetOwnJID returns the JID of the paired WhatsApp account, or empty string if not paired.
+func (w *WaClient) GetOwnJID() string {
+	if w.client.Store.ID != nil {
+		return w.client.Store.ID.String()
+	}
+	return ""
+}
+
 // SendText sends a text message to the given recipient.
 func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (SendResult, error) {
 	w.sendMu.Lock()

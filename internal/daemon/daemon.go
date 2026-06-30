@@ -460,7 +460,23 @@ func (d *Daemon) registerEventHandlers() {
 			rawJSON = string(protoBytes)
 		}
 
-		// Save message
+		// Upsert chat FIRST (FK requirement: messages.chat_jid -> chats.jid)
+		preview := text
+		if len(preview) > 100 {
+			preview = preview[:100]
+		}
+		chat := &msgstore.Chat{
+			JID:              chatJID,
+			Name:             evt.Info.PushName,
+			IsGroup:          evt.Info.IsGroup,
+			LastMsgTimestamp: evt.Info.Timestamp.Unix(),
+			LastMsgPreview:   preview,
+		}
+		if err := d.store.UpsertChat(chat); err != nil {
+			slog.Error("failed to upsert chat", "jid", chatJID, "error", err)
+		}
+
+		// Save message (after chat row exists)
 		msg := &msgstore.Message{
 			ID:        string(evt.Info.ID),
 			ChatJID:   chatJID,
@@ -475,22 +491,6 @@ func (d *Daemon) registerEventHandlers() {
 		}
 		if err := d.store.SaveMessage(msg); err != nil {
 			slog.Error("failed to save message", "id", evt.Info.ID, "error", err)
-		}
-
-		// Upsert chat with last message info
-		preview := text
-		if len(preview) > 100 {
-			preview = preview[:100]
-		}
-		chat := &msgstore.Chat{
-			JID:             chatJID,
-			Name:            evt.Info.PushName,
-			IsGroup:         evt.Info.IsGroup,
-			LastMsgTimestamp: evt.Info.Timestamp.Unix(),
-			LastMsgPreview:  preview,
-		}
-		if err := d.store.UpsertChat(chat); err != nil {
-			slog.Error("failed to upsert chat", "jid", chatJID, "error", err)
 		}
 
 		// Increment unread for messages NOT from me
@@ -704,6 +704,14 @@ func (d *Daemon) registerEventHandlers() {
 // detectMsgType determines the message type from a waE2E.Message.
 func base64Encode(data []byte) string {
 	return base64.StdEncoding.EncodeToString(data)
+}
+
+// truncatePreview truncates a message to 100 chars for chat preview.
+func truncatePreview(s string) string {
+	if len(s) > 100 {
+		return s[:100]
+	}
+	return s
 }
 
 func detectMsgType(msg *waE2E.Message) string {
@@ -1351,8 +1359,36 @@ func (d *Daemon) registerHandlers() {
 			whatsapp.FinishPresence(ctx, d.wa, p.To)
 		}
 
+		// Persist outbound message to local store
+		if err == nil && result.MessageID != "" {
+			now := time.Now().Unix()
+			isGroup := strings.HasSuffix(p.To, "@g.us")
+			// Ensure chat row exists (FK requirement)
+			chat := &msgstore.Chat{
+				JID:              p.To,
+				IsGroup:          isGroup,
+				LastMsgTimestamp: now,
+				LastMsgPreview:   truncatePreview(p.Message),
+			}
+			_ = d.store.UpsertChat(chat)
+
+			msg := &msgstore.Message{
+				ID:        result.MessageID,
+				ChatJID:   p.To,
+				SenderJID: d.wa.GetOwnJID(),
+				Timestamp: now,
+				Type:      "text",
+				Text:      p.Message,
+				IsFromMe:  true,
+				ReplyTo:   p.ReplyTo,
+			}
+			if saveErr := d.store.SaveMessage(msg); saveErr != nil {
+				slog.Error("failed to save outbound message", "id", result.MessageID, "error", saveErr)
+			}
+		}
+
 		return result, err
-	})
+		})
 
 	d.server.Register("send.image", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
@@ -1399,8 +1435,34 @@ func (d *Daemon) registerHandlers() {
 			whatsapp.FinishPresence(ctx, d.wa, p.To)
 		}
 
+		// Persist outbound message to local store
+		if err == nil && result.MessageID != "" {
+			now := time.Now().Unix()
+			isGroup := strings.HasSuffix(p.To, "@g.us")
+			chat := &msgstore.Chat{
+				JID:              p.To,
+				IsGroup:          isGroup,
+				LastMsgTimestamp: now,
+				LastMsgPreview:   truncatePreview(p.Caption),
+			}
+			_ = d.store.UpsertChat(chat)
+
+			msg := &msgstore.Message{
+				ID:        result.MessageID,
+				ChatJID:   p.To,
+				SenderJID: d.wa.GetOwnJID(),
+				Timestamp: now,
+				Type:      "image",
+				Text:      p.Caption,
+				IsFromMe:  true,
+			}
+			if saveErr := d.store.SaveMessage(msg); saveErr != nil {
+				slog.Error("failed to save outbound image message", "id", result.MessageID, "error", saveErr)
+			}
+		}
+
 		return result, err
-	})
+})
 
 	d.server.Register("send.file", func(params json.RawMessage) (interface{}, error) {
 		var p struct {
@@ -1446,8 +1508,34 @@ func (d *Daemon) registerHandlers() {
 			whatsapp.FinishPresence(ctx, d.wa, p.To)
 		}
 
+		// Persist outbound message to local store
+		if err == nil && result.MessageID != "" {
+			now := time.Now().Unix()
+			isGroup := strings.HasSuffix(p.To, "@g.us")
+			chat := &msgstore.Chat{
+				JID:              p.To,
+				IsGroup:          isGroup,
+				LastMsgTimestamp: now,
+				LastMsgPreview:   truncatePreview(filepath.Base(p.File)),
+			}
+			_ = d.store.UpsertChat(chat)
+
+			msg := &msgstore.Message{
+				ID:        result.MessageID,
+				ChatJID:   p.To,
+				SenderJID: d.wa.GetOwnJID(),
+				Timestamp: now,
+				Type:      "file",
+				Text:      filepath.Base(p.File),
+				IsFromMe:  true,
+			}
+			if saveErr := d.store.SaveMessage(msg); saveErr != nil {
+				slog.Error("failed to save outbound file message", "id", result.MessageID, "error", saveErr)
+			}
+		}
+
 		return result, err
-	})
+})
 
 	// Safety: rate limit status query
 	d.server.Register("safety.rate-status", func(params json.RawMessage) (interface{}, error) {
