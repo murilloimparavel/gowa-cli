@@ -193,7 +193,7 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 		}
 	}
 
-	resp, err := w.client.SendMessage(ctx, jid, msg)
+	resp, err := w.sendMessageWithLIDRetry(ctx, jid, msg)
 	if err != nil {
 		return SendResult{}, wrapError("sending text message", err)
 	}
@@ -203,6 +203,37 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 		Timestamp: resp.Timestamp.Unix(),
 		Status:    "sent",
 	}, nil
+}
+
+// sendMessageWithLIDRetry sends a message and handles transient "no LID found"
+// errors by validating registration via IsOnWhatsApp and retrying briefly.
+func (w *WaClient) sendMessageWithLIDRetry(ctx context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err == nil || !strings.Contains(err.Error(), "no LID found") {
+		return resp, err
+	}
+
+	if jid.Server == types.DefaultUserServer && jid.User != "" {
+		checkResp, checkErr := w.client.IsOnWhatsApp(ctx, []string{"+" + jid.User})
+		if checkErr == nil && len(checkResp) > 0 && !checkResp[0].IsIn {
+			return whatsmeow.SendResponse{}, fmt.Errorf("phone number +%s is not registered on WhatsApp", jid.User)
+		}
+	}
+
+	for _, wait := range []time.Duration{2 * time.Second, 4 * time.Second} {
+		select {
+		case <-ctx.Done():
+			return whatsmeow.SendResponse{}, ctx.Err()
+		case <-time.After(wait):
+		}
+
+		resp, err = w.client.SendMessage(ctx, jid, msg)
+		if err == nil || !strings.Contains(err.Error(), "no LID found") {
+			return resp, err
+		}
+	}
+
+	return resp, err
 }
 
 // SendTextWithPreview sends a text message with optional link preview.
