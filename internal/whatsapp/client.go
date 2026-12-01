@@ -206,7 +206,8 @@ func (w *WaClient) SendText(ctx context.Context, to, message, replyTo string) (S
 }
 
 // sendMessageWithLIDRetry sends a message and handles transient "no LID found"
-// errors by validating registration via IsOnWhatsApp and retrying briefly.
+// errors by validating registration via IsOnWhatsApp (including Brazilian 9th-digit
+// fallback) and retrying briefly.
 func (w *WaClient) sendMessageWithLIDRetry(ctx context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
 	resp, err := w.client.SendMessage(ctx, jid, msg)
 	if err == nil || !strings.Contains(err.Error(), "no LID found") {
@@ -216,6 +217,15 @@ func (w *WaClient) sendMessageWithLIDRetry(ctx context.Context, jid types.JID, m
 	if jid.Server == types.DefaultUserServer && jid.User != "" {
 		checkResp, checkErr := w.client.IsOnWhatsApp(ctx, []string{"+" + jid.User})
 		if checkErr == nil && len(checkResp) > 0 && !checkResp[0].IsIn {
+			// Brazilian mobile numbers (55 + 2-digit DDD + 9 + 8 digits = 13 digits)
+			// are often registered on WhatsApp without the 9th digit.
+			if altUser, ok := brazilianWithoutNinthDigit(jid.User); ok {
+				altResp, altErr := w.client.IsOnWhatsApp(ctx, []string{"+" + altUser})
+				if altErr == nil && len(altResp) > 0 && altResp[0].IsIn {
+					jid.User = altUser
+					return w.client.SendMessage(ctx, jid, msg)
+				}
+			}
 			return whatsmeow.SendResponse{}, fmt.Errorf("phone number +%s is not registered on WhatsApp", jid.User)
 		}
 	}
@@ -234,6 +244,15 @@ func (w *WaClient) sendMessageWithLIDRetry(ctx context.Context, jid types.JID, m
 	}
 
 	return resp, err
+}
+
+// brazilianWithoutNinthDigit returns the 12-digit Brazilian number (without the
+// 9th digit) if user is a 13-digit Brazilian mobile number (55 + DDD + 9 + 8 digits).
+func brazilianWithoutNinthDigit(user string) (string, bool) {
+	if len(user) == 13 && strings.HasPrefix(user, "55") && user[4] == '9' {
+		return user[:4] + user[5:], true
+	}
+	return "", false
 }
 
 // SendTextWithPreview sends a text message with optional link preview.

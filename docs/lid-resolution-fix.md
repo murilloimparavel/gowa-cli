@@ -10,7 +10,7 @@
 ## Alterações realizadas
 - **`internal/whatsapp/client.go`**:
   - Adicionado o helper `sendMessageWithLIDRetry(ctx, jid, msg)` utilizado por `SendText`.
-  - Quando ocorre erro `no LID found`, valida o número via `IsOnWhatsApp` para JIDs `@s.whatsapp.net` e realiza até 2 tentativas com backoff (2s e 4s).
+  - Quando ocorre erro `no LID found`, valida o número via `IsOnWhatsApp` para JIDs `@s.whatsapp.net`, aplica fallback automático do 9º dígito para números brasileiros (`brazilianWithoutNinthDigit`, 13 dígitos → 12 dígitos) e realiza até 2 tentativas com backoff (2s e 4s).
 - **`go.mod` / `go.sum`**:
   - Atualizado `go.mau.fi/whatsmeow` para `v0.0.0-20261130145216-f669d7f55764` (e dependências associadas).
 
