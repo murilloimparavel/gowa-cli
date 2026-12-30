@@ -367,6 +367,21 @@
       "requires_daemon": true
     },
     {
+      "name": "chat wait",
+      "description": "Wait for incoming messages on one exact chat JID. Does not mark read or send.",
+      "args": [{ "name": "jid", "required": true, "description": "Exact JID from chat list" }],
+      "flags": [
+        { "name": "--wait", "type": "duration", "default": "2m", "description": "Deadline" },
+        { "name": "--since", "type": "string", "description": "Exclusive RFC3339 start, whole seconds" }
+      ],
+      "examples": ["gowa chat wait 123456@lid --wait 90s --json"],
+      "exit_codes": [0, 1, 5, 8],
+      "output_fields": ["id", "chat_jid", "sender_jid", "timestamp", "type", "text"],
+      "idempotent": true,
+      "requires_auth": false,
+      "requires_daemon": true
+    },
+    {
       "name": "chat unread",
       "description": "List chats that have unread messages.",
       "examples": [
