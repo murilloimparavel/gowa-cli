@@ -109,6 +109,7 @@ Download from [GitHub Releases](https://github.com/murilloimparavel/gowa-cli/rel
 |---------|-------------|
 | `gowa chat [list\|unread\|read\|mark-read]` | Manage conversations |
 | `gowa chat messages JID` | Fetch message history |
+| `gowa chat wait JID --wait 90s --json` | [Wait for inbound messages in one chat](docs/agent-wait.md) |
 | `gowa chat search "query"` | Global full-text search (FTS5) |
 | `gowa chat [archive\|pin\|mute]` | Organize your inbox |
 | `gowa contact [list\|search]` | Manage WhatsApp contacts |
